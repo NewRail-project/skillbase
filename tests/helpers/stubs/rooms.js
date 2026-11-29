@@ -1,4 +1,21 @@
 // Заглушка core/rooms.js: закрытие брошенных комнат для тестов удаления.
+import { normalizeRoomCode } from "../../../core/rooms-logic.js";
+import { db, doc, getDoc } from "../../../shared/firebase.js";
+
+export async function getRoom(code) {
+  const normalized = normalizeRoomCode(code);
+  if (!normalized) return null;
+  const snap = await getDoc(doc(db, "rooms", normalized));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function getRoomHistory(code) {
+  const normalized = normalizeRoomCode(code);
+  if (!normalized) return null;
+  const snap = await getDoc(doc(db, "roomHistory", normalized));
+  return snap.exists() ? snap.data() : null;
+}
+
 export async function closeAbandonedRooms() {
   globalThis.__SB.calls.push(["closeAbandonedRooms"]);
 }

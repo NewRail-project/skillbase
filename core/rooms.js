@@ -789,12 +789,20 @@ export async function saveRoomHistory(snapshot) {
   const ref = doc(db, "roomHistory", code);
   const existing = await getDoc(ref);
   if (existing.exists()) return { saved: false, reason: "exists" };
-  await setDoc(ref, {
-    ...snapshot,
-    key: code,
-    code,
-    savedAt: serverTimestamp()
-  });
+  try {
+    await setDoc(ref, {
+      ...snapshot,
+      key: code,
+      code,
+      savedAt: serverTimestamp()
+    });
+  } catch (err) {
+    if (err?.code === "permission-denied") {
+      const again = await getDoc(ref).catch(() => null);
+      if (again?.exists()) return { saved: false, reason: "exists" };
+    }
+    throw err;
+  }
   return { saved: true };
 }
 

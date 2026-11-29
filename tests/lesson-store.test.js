@@ -367,3 +367,69 @@ test("сохранение плана и истории занятий: отсу
   assert.ok(Array.isArray(loadedHist.report.practical.tasks.a.rows[0]), "задачи в отчете декодированы в обычный массив");
   assert.equal(loadedHist.report.practical.tasks.a.rows[0][0].text, "Датчик");
 });
+
+test("ensureLessonHistorySaved: автосохранение отчёта", async () => {
+  // а) Нет комнаты или stage !== "report"
+  const resNoRoom = await lesson.ensureLessonHistorySaved({ code: "ABCD99" });
+  assert.equal(resNoRoom.saved, false);
+  assert.equal(resNoRoom.reason, "not-lesson");
+
+  seedRoom("battle"); // stage "battle"
+  const resBattle = await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(resBattle.saved, false);
+  assert.equal(resBattle.reason, "not-finished");
+
+  // б) Полный цикл: stage "report" + entry roomHistory
+  seedRoom("report");
+  const entryHistory = { code: R, testTitle: "Входной тест", participants: [ { uid: "u1", name: "Иван" } ], battle: { winner: "a" } };
+  store.set(`roomHistory/${R}`, entryHistory);
+
+  const resOk = await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(resOk.saved, true);
+  assert.ok(store.has(`lessonHistory/${R}`), "отчёт сохранён");
+  const report = store.get(`lessonHistory/${R}`).report;
+  assert.equal(report.summary.battle.winner, "a", "битва попала в отчёт");
+
+  // в) Повторный вызов
+  const resExists = await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(resExists.saved, false);
+  assert.equal(resExists.reason, "exists");
+
+  // д) Нет entry roomHistory
+  const R2 = "XYZ789";
+  const run2 = { ...newRun(plan, { id: R2, nowMs: 1 }), planId: "P2", stage: "report" };
+  store.set(`rooms/${R2}`, { code: R2, hostId: "captain1", lesson: run2 });
+  const resNoEntry = await lesson.ensureLessonHistorySaved({ code: R2 });
+  assert.equal(resNoEntry.saved, false);
+  assert.equal(resNoEntry.reason, "no-entry-history");
+});
+
+test("saveLessonHistory: обработка гонки", async () => {
+  const R3 = "RACE23";
+  const report = { lesson: { topic: "Гонка" } };
+  // Имитируем permission-denied при setDoc
+  const originalSetDoc = globalThis.__FB.setDoc;
+  let firstCall = true;
+  globalThis.__FB.setDoc = async (ref, data) => {
+    if (ref.path === `lessonHistory/${R3}`) {
+      if (firstCall) {
+        firstCall = false;
+        // Сначала кто-то другой записывает
+        store.set(ref.path, { code: R3, topic: "Кто-то успел" });
+        const err = new Error("Permission Denied");
+        err.code = "permission-denied";
+        throw err;
+      }
+    }
+    return originalSetDoc(ref, data);
+  };
+
+  try {
+    const res = await lesson.saveLessonHistory({ code: R3, report });
+    assert.equal(res.saved, false);
+    assert.equal(res.reason, "exists");
+    assert.equal(store.get(`lessonHistory/${R3}`).topic, "Кто-то успел", "наш вызов не перезаписал документ");
+  } finally {
+    globalThis.__FB.setDoc = originalSetDoc;
+  }
+});

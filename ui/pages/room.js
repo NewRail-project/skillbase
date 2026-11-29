@@ -14,6 +14,7 @@ import {
   subscribeDuels, ensureDuelsDoc, updateDuelsDoc, saveDuelAnswer, readDuelAnswers,
   saveRoomHistory
 } from "../../core/rooms.js";
+import { ensureLessonHistorySaved } from "../../core/lesson-store.js";
 import { buildRoomHistorySnapshot } from "../../core/room-history.js";
 import {
   tieGroups, buildDuelsDoc, withGroup, applyDuelPlaces, duelGroupsChanged,
@@ -121,7 +122,9 @@ let duelEnsureBusy = false;        // автоматическое создан�
 // один раунд дважды и задвоить счёт серии.
 let duelWriteBusy = false;
 let historySaveBusy = false;       // сохранение снимка истории — один поток
+let historySavePromise = null;    // обещание текущего сохранения истории
 let historySavedCode = null;       // код комнаты, снимок которой уже сохранён
+let lessonAutoSaveTried = false;    // флаг попытки автосохранения отчёта занятия
 const duelAnswerKnown = new Map(); // ответId → true (свой ответ на раунд уже принят)
 let local = null;
 
@@ -183,7 +186,9 @@ function reset() {
   finalTabPanes.clear();
   finalMeta = { subject: "", topic: "" };
   historySaveBusy = false;
+  historySavePromise = null;
   historySavedCode = null;
+  lessonAutoSaveTried = false;
   lastRanks = null;
   lastScores = null;
   shownReactions = new Map();
@@ -244,9 +249,34 @@ export function cleanup() {
   if (current && current.isHost && current.code && current.room?.status === "active") {
     const stay = String(window.location.hash || "").replace(/^#\/?/, "").toLowerCase()
       .startsWith(`room/${current.code.toLowerCase()}`);
-    if (!stay) closeRoom(current.code).catch(() => { /* закроется как брошенная */ });
+    if (!stay) {
+      closeRoom(current.code).catch(() => { /* закроется как брошенная */ });
+      // История Live: снимок до отписки (SPA-навигация, запись переживёт уход).
+      const histSaved = manageHistorySave(true);
+      maybeAutoSaveLessonHistory(current, histSaved);
+    }
   }
   reset();
+}
+
+/**
+ * Автосохранение отчёта занятия при уходе из комнаты.
+ */
+function maybeAutoSaveLessonHistory(currentRoomState, afterPromise) {
+  if (lessonAutoSaveTried || !currentRoomState.isHost) return;
+  const run = currentRoomState.room?.lesson;
+  if (!run || run.stage !== "report") return;
+
+  const code = currentRoomState.code;
+  const hash = String(window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+  if (hash.startsWith(`lesson-report/${code.toLowerCase()}`)) return;
+
+  lessonAutoSaveTried = true;
+  Promise.resolve(afterPromise || undefined)
+    .catch(() => {})
+    .then(() => ensureLessonHistorySaved({ code }))
+    .then(res => { if (res?.saved) console.info("Отчёт занятия сохранён автоматически."); })
+    .catch(err => console.error("Автосохранение отчёта занятия:", err));
 }
 
 function toMs(value) {
@@ -3078,16 +3108,16 @@ function finalData() {
 // создаёт дубликат и не меняет уже сохранённый снимок — «exists»
 // считается успехом. Ошибки сети не глушатся: попытка повторится на
 // следующем кадре scheduleRender.
-function manageHistorySave() {
-  if (historySaveBusy || historySavedCode === local.code) return;
+function manageHistorySave(force = false) {
+  if (historySaveBusy || historySavedCode === local.code) return historySavePromise || undefined;
   const room = local.room;
-  if (!room || role() !== "host" || !local.keysReady) return;
+  if (!room || role() !== "host" || !local.keysReady) return undefined;
   const done = room.status === "closed"
     || liveInfo().lifecycle === "completed"
     || liveInfo().lifecycle === "closed";
-  if (!done) return;
+  if (!done && !force) return undefined;
   historySaveBusy = true;
-  (async () => {
+  const p = (async () => {
     const { input, grades, report } = finalData();
     const snapshot = buildRoomHistorySnapshot({
       room,
@@ -3110,7 +3140,10 @@ function manageHistorySave() {
     console.error("История Live-комнат:", err);
   }).finally(() => {
     historySaveBusy = false;
+    historySavePromise = null;
   });
+  historySavePromise = p;
+  return p;
 }
 
 // Панель вкладки. Каждый случай собирается из существующих модулей:
@@ -3359,7 +3392,12 @@ function autoHostView() {
     closeBtn.addEventListener("click", async () => {
       if (!window.confirm("Закрыть комнату? Новые подключения будут запрещены.")) return;
       closeBtn.disabled = true;
-      try { await closeRoom(local.code); toast("Комната закрыта", "success"); }
+      try {
+        await closeRoom(local.code);
+        toast("Комната закрыта", "success");
+        void Promise.resolve(manageHistorySave(true)).catch(err => console.error("История Live:", err));
+        maybeAutoSaveLessonHistory(local, null);
+      }
       catch (err) { toast("Не удалось закрыть комнату", "error"); closeBtn.disabled = false; }
     });
     wrap.appendChild(h("div", { class: "btn-row", style: "margin-top:var(--space-3)" }, closeBtn));

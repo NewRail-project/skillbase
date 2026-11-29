@@ -124,8 +124,11 @@ test("повторное завершение: снимок детерминир
   assert.match(saveBody, /const existing = await getDoc\(ref\);/);
   assert.match(saveBody, /if \(existing\.exists\(\)\) return \{ saved: false, reason: "exists" \};/);
   // В room.js повторное сохранение после успеха не запускается.
-  assert.match(roomPage, /historySavedCode === local\.code\) return;/);
+  assert.match(roomPage, /historySavedCode === local\.code\) return historySavePromise \|\| undefined;/);
   assert.match(roomPage, /result\.saved \|\| result\.reason === "exists"/);
+  // Обработка гонки в saveRoomHistory
+  assert.match(saveBody, /err\?\.code === "permission-denied"/);
+  assert.match(saveBody, /again\?\.exists\(\)[\s\S]*reason: "exists"/);
 });
 
 // 3. Отсутствие дубликатов: один документ на комнату (id = код).
@@ -235,7 +238,20 @@ test("открытие после перезагрузки: страница ч�
   assert.ok(!historyPage.includes("local.players"));
   // Сохранение подключено на странице комнаты в общем кадровом цикле.
   assert.match(roomPage, /manageHistorySave\(\);/);
-  assert.match(roomPage, /function manageHistorySave\(\)/);
+  assert.match(roomPage, /function manageHistorySave\(force = false\)/);
+
+  // 9а. Автосохранение при закрытии и уходе
+  const cleanupBody = roomPage.slice(roomPage.indexOf("export function cleanup"), roomPage.indexOf("function toMs"));
+  assert.match(cleanupBody, /const histSaved = manageHistorySave\(true\);/);
+  assert.match(cleanupBody, /maybeAutoSaveLessonHistory\(current, histSaved\);/);
+  assert.ok(cleanupBody.indexOf("manageHistorySave(true)") < cleanupBody.indexOf("reset()"), "сохранение до сброса");
+  assert.match(roomPage, /run\.stage !== "report"/);
+
+  assert.match(roomPage, /await closeRoom\(local\.code\);[\s\S]{0,400}manageHistorySave\(true\)/);
+  const closeBtnBody = roomPage.slice(roomPage.indexOf('class: "btn secondary" }, "Закрыть комнату"'), roomPage.indexOf('toast("Не удалось закрыть комнату"'));
+  assert.match(closeBtnBody, /await closeRoom\(local\.code\);/);
+  assert.match(closeBtnBody, /manageHistorySave\(true\)/);
+  assert.match(closeBtnBody, /maybeAutoSaveLessonHistory\(local, null\)/);
 });
 
 // 10. Старая комната без новых полей: частичное состояние, без выдумок.

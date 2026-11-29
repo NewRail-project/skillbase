@@ -16,14 +16,17 @@ import {
   runTransaction, serverTimestamp, onSnapshot
 } from "../shared/firebase.js";
 import { State, isStaff } from "./auth.js";
-import { createRoom } from "./rooms.js";
+import { createRoom, getRoom, getRoomHistory } from "./rooms.js";
 import { normalizeRoomCode } from "./rooms-logic.js";
 import {
-  normalizePlan, validatePlan, newRun, advance, skipStage, canAdvance, planOfRun, encodePlan
+  normalizePlan, validatePlan, newRun, advance, skipStage, canAdvance, planOfRun, encodePlan,
+  reportPlanOfRun
 } from "./lesson-plan.js";
 import { splitForStorage } from "./test-storage.js";
 import { encodeRows, decodeRows, encodeTask, decodeTask } from "./practical.js";
 import { emptyTest } from "./test-schema.js";
+import { loadPracticalSnapshot, loadConfirmedResult } from "./practical-store.js";
+import { buildLessonReport, practicalForReport } from "./lesson-report.js";
 
 export const planDocId = (id) => `lesson__${id}`;
 
@@ -286,14 +289,58 @@ export async function saveLessonHistory({ code, report, finalCode = "" }) {
   if (existing.exists()) return { saved: false, reason: "exists" };
   const snapshot = JSON.parse(JSON.stringify(report)); // чистая копия без undefined
   const encodedSnapshot = encodeReport(snapshot);
-  await setDoc(histRef(roomCode), {
-    key: roomCode, code: roomCode, version: 1,
-    orgId: State?.profile?.orgId, hostId: uid, hostName: report?.lesson?.hostName || "",
-    topic: report?.lesson?.topic || "", subjectName: report?.lesson?.subjectName || "",
-    createdAtMs: report?.lesson?.dateMs ?? null, finishedAtMs: Date.now(),
-    finalCode, report: encodedSnapshot, savedAt: serverTimestamp()
-  });
+  try {
+    await setDoc(histRef(roomCode), {
+      key: roomCode, code: roomCode, version: 1,
+      orgId: State?.profile?.orgId, hostId: uid, hostName: report?.lesson?.hostName || "",
+      topic: report?.lesson?.topic || "", subjectName: report?.lesson?.subjectName || "",
+      createdAtMs: report?.lesson?.dateMs ?? null, finishedAtMs: Date.now(),
+      finalCode, report: encodedSnapshot, savedAt: serverTimestamp()
+    });
+  } catch (err) {
+    if (err?.code === "permission-denied") {
+      const again = await getDoc(histRef(roomCode)).catch(() => null);
+      if (again?.exists()) return { saved: false, reason: "exists" };
+    }
+    throw err;
+  }
   return { saved: true };
+}
+
+/**
+ * Идемпотентное автосохранение отчёта занятия.
+ */
+export async function ensureLessonHistorySaved({ code }) {
+  const roomCode = normalizeRoomCode(code);
+  if (!roomCode) return { saved: false, reason: "no-code" };
+
+  // Быстрая проверка: уже сохранено — выходим без сборки (дешёвый дедуп).
+  const existing = await getDoc(histRef(roomCode)).catch(() => null);
+  if (existing?.exists()) return { saved: false, reason: "exists" };
+
+  const room = await getRoom(roomCode).catch(() => null);
+  const run = room?.lesson;
+  if (!run) return { saved: false, reason: "not-lesson" };
+  if (run.stage !== "report") return { saved: false, reason: "not-finished" };
+
+  // Сборка отчёта из тех же источников, что страница отчёта:
+  const plan = reportPlanOfRun(run);
+  const [entry, final, snapshot, confirmed] = await Promise.all([
+    getRoomHistory(roomCode).catch(() => null),
+    run.finalRoomCode ? getRoomHistory(run.finalRoomCode).catch(() => null) : Promise.resolve(null),
+    loadPracticalSnapshot(roomCode).catch(() => ({})),
+    loadConfirmedResult(roomCode).catch(() => null)
+  ]);
+
+  if (!entry) return { saved: false, reason: "no-entry-history" };
+
+  const practical = practicalForReport({ snapshot, confirmed });
+  const report = buildLessonReport({
+    plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
+    entry, final, battle: entry.battle || null, practical, decisions: {}
+  });
+
+  return await saveLessonHistory({ code: roomCode, report, finalCode: run.finalRoomCode || "" });
 }
 
 export async function loadLessonHistory(code) {
