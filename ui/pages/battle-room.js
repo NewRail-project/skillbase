@@ -6,7 +6,7 @@
 // обновляется сам по подписке Firestore — страница не перерисовывается
 // целиком при каждом голосе (ТЗ §26).
 import { h } from "../../shared/dom.js";
-import { subscribeBattle, getBattle, createBattleStore, loadBattleKeys, castVote, makeCaptainDecision, attachBattleToHistory, touchPresence, BATTLE_PULSE_MS } from "../../core/battle.js";
+import { subscribeBattle, getBattle, createBattleStore, loadBattleKeys, castVote, makeCaptainDecision, attachBattleToHistory, touchPresence, BATTLE_PULSE_MS, getOwnBattleState } from "../../core/battle.js";
 import { BattleGame } from "../../core/battle-game.js";
 import { buildBattleSnapshot } from "../../core/battle-snapshot.js";
 import { buildBattlePlay } from "../components/battle-play.js";
@@ -180,7 +180,8 @@ export function mountBattle({ code, kind, uid, test, players = [], getPlayers = 
       uid, test: t, now, onToast, nameOf,
       api: {
         castVote: (x) => castVote(code, x),
-        makeCaptainDecision: (x) => makeCaptainDecision(code, x)
+        makeCaptainDecision: (x) => makeCaptainDecision(code, x),
+        loadOwn: (roundId) => getOwnBattleState(code, roundId)
       }
     });
     // Наблюдатель видит таблицы обеих команд, участник — свою.

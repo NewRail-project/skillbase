@@ -69,11 +69,11 @@ function createHostPanel({ code, getRoom, getPlayers }) {
     holder.replaceChildren(buildLessonBar({
       run: r, isHost: true, ctx: ctx(), entryCode: code, busy: ui.busy, message: ui.message, readers: ui.readers,
       handlers: {
-        advance: (stage) => act("Переходим", () => advanceLesson(code, stage, ctx())),
+        advance: (stage) => act("Переходим", async () => openReportIfFinished(await advanceLesson(code, stage, ctx()))),
         skip: (stage) => {
           const reason = window.prompt("Почему пропускаем этап? (необязательно)", "");
           if (reason === null) return; // отмена
-          return act("Пропускаем", () => skipLessonStage(code, stage, reason || ""));
+          return act("Пропускаем", async () => openReportIfFinished(await skipLessonStage(code, stage, reason || "")));
         },
         startReinforcement: () => act("Создаём комнату", async () => {
           const plan = await loadLessonPlan(r.planId);
@@ -88,6 +88,16 @@ function createHostPanel({ code, getRoom, getPlayers }) {
         })
       }
     }));
+  }
+
+  // Последний этап пройден: сразу открываем итоговый отчёт, а не оставляем
+  // ведущего искать кнопку. Отчёт собирается по комнате, её итоговой комнате и
+  // истории Live, поэтому открывается и после обновления страницы.
+  function openReportIfFinished(next) {
+    if (next?.stage === "report" && typeof window !== "undefined" && window.location) {
+      window.location.hash = `#lesson-report/${encodeURIComponent(code)}`;
+    }
+    return next;
   }
 
   async function act(label, fn) {

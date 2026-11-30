@@ -1558,7 +1558,10 @@ function isGuest() {
               == battleTeamOf(resource.data.get("uid", "")));
 
         // Запись: только капитан своей команды, только в фазе ответа.
-        allow create: if hasProfile()
+        // Гость (анонимный вход по коду) тоже может быть капитаном: голос
+        // участника, замена и практика уже разрешены гостю, а без решения
+        // капитана голосование его команды не открывается вовсе.
+        allow create: if (hasProfile() || isGuest())
           && inRoomAnyRole()
           && request.resource.data.uid == request.auth.uid
           && isCaptainOf(request.auth.uid)

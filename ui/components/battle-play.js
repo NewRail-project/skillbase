@@ -54,6 +54,11 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   let pickSelf = false; // капитан выбрал «ответить сам» и отмечает варианты
   let tbOptions = {};
   let busy = false;
+  // Восстановление состояния участника после перезагрузки страницы
+  // (дефект D5): голос, решение капитана, решение спорного голосования.
+  let ownState = null;
+  let ownKey = null;
+  let ownBusy = false;
 
   // Таймер раунда — общая реализация со экраном наблюдателя и ведущим
   // (ui/components/battle-timer.js): остаток, «тик», цвет, звук окончания.
@@ -104,6 +109,32 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     try { await fn(); if (okMessage) onToast(okMessage, "success"); }
     catch (err) { onToast(err?.message || "Не удалось отправить.", "error"); }
     finally { busy = false; render(); }
+  }
+
+  // Восстановить состояние участника из документа.
+  // Не трогаем локальный выбор, если пользователь уже что-то нажимал.
+  function applyOwn(own) {
+    ownState = own;
+    const untouched = confirmed === null && selection.length === 0 && !pickSelf;
+    if (untouched) {
+      const extra = cr()?.kind === "extra";
+      // Голос: если есть сохранённый vote — применяем его.
+      if (Array.isArray(own.vote) && own.vote.length) {
+        confirmed = [...own.vote];
+        selection = [...own.vote];
+      }
+      // Решение капитана: mode "self" применяется только для себя (капитана).
+      const d = own.decision;
+      if (d && d.mode === "self" && Array.isArray(d.selected) && d.selected.length) {
+        if (extra) {
+          confirmed = [...d.selected];
+          selection = [...d.selected];
+        }
+        // основной раунд: режим покажет renderBody через ownState.decision
+      }
+      // tiebreak НЕ применяем (решение спора закрывается ведущим).
+    }
+    render();
   }
 
   function optionButtons(content, r, { multi, locked, onClick, team, marks = null }) {
@@ -289,7 +320,8 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
       main = h("div", {}, optionButtons(content, r, { multi: r.type === "multiple", locked: true }),
         who.role === "reserve" ? reserveCard() : h("p", { class: "battle-status" }, "Вы наблюдаете за игрой."));
     } else {
-      const mode = r.modes?.[who.teamId];
+      // Добавляем режим из ownState (восстановление после перезагрузки).
+      const mode = r.modes?.[who.teamId] || (who.role === "captain" ? ownState?.decision?.mode || null : null);
       if (r.status === "tiebreak") {
         main = who.role === "captain" ? tiebreakBlock(r, content, who.teamId)
           : h("p", { class: "battle-status" }, "Голоса разделились. Капитан принимает решение…");
@@ -343,7 +375,7 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     update(next) {
       const r = next?.currentRound;
       const key = r ? `${r.index}:${r.kind || "main"}` : "none";
-      if (key !== roundKey) { roundKey = key; selection = []; confirmed = null; pickSelf = false; tbOptions = {}; }
+      if (key !== roundKey) { roundKey = key; selection = []; confirmed = null; pickSelf = false; tbOptions = {}; ownState = null; ownKey = null; }
       const before = battle ? info().role : null;
       const prevKey = lastBodyKey;
       battle = next;
@@ -355,6 +387,17 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
       // Эффекты начисления — только по НОВЫМ раундам (первый снимок не играется).
       fxPlayer.play(limitEffects(fxTracker.consume(next), 4));
       lastBodyKey = bodyKey(next);
+      // Один раз запросим своё состояние участника при входе в раунд.
+      const rNow = next?.currentRound;
+      if (rNow && ownKey !== key && !ownBusy && typeof api.loadOwn === "function") {
+        ownKey = key; ownBusy = true;
+        const wanted = rNow.index;
+        Promise.resolve(api.loadOwn(wanted)).then((own) => {
+          ownBusy = false;
+          // Раунд мог смениться, пока читали — применяем только к своему.
+          if (cr()?.index === wanted && own) { applyOwn(own); }
+        }).catch(() => { ownBusy = false; });
+      }
       if (prevKey !== null && prevKey === lastBodyKey && !busy) patchLive(next);
       else render();
       if (!timer && typeof setInterval === "function") timer = setInterval(tick, 500);

@@ -55,17 +55,21 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
   }
 
   async function afterAction() {
-    // После закрытия последнего вопроса — решающий раунд или завершение.
-    if (game.phase === PHASES.QUESTION_RESULT && isGameComplete(game.state)) {
-      const next = await game.afterMainRounds();
-      note = next === "sudden_death" ? "Счёт равный: начинается решающий раунд капитанов." : "";
-    }
-    if (game.phase === PHASES.FINISHED && !finishedHandled) {
-      finishedHandled = true;
-      try {
-        const out = await onFinish(game);
-        finalSnapshot = out?.snapshot || null;
-      } catch (err) { onToast(err?.message || "Итоги не сохранены.", "error"); }
+    try {
+      // После закрытия последнего вопроса — решающий раунд или завершение.
+      if (game.phase === PHASES.QUESTION_RESULT && isGameComplete(game.state)) {
+        const next = await game.afterMainRounds();
+        note = next === "sudden_death" ? "Счёт равный: начинается решающий раунд капитанов." : "";
+      }
+      if (game.phase === PHASES.FINISHED && !finishedHandled) {
+        finishedHandled = true;
+        try {
+          const out = await onFinish(game);
+          finalSnapshot = out?.snapshot || null;
+        } catch (err) { onToast(err?.message || "Итоги не сохранены.", "error"); }
+      }
+    } catch (err) {
+      onToast(err?.message || "Не удалось обновить состояние битвы.", "error");
     }
     render();
   }

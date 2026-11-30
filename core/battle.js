@@ -150,6 +150,19 @@ export function subscribeVotes(code, roundId, onData, onError) {
 // Голос участника на раунд. ID документа: "{roundId}_{uid}" — гарантирует
 // один голос на пользователя на раунд (ID документа); смена голоса — перезапись
 // того же документа, правила разрешают её, пока раунд в фазе голосования.
+// Понятное сообщение вместо сырой ошибки Firestore: отказ правил в Battle почти
+// всегда значит «раунд уже закрыт / вы не в этой команде / состав обновился».
+export function battleWriteError(err, what = "Действие") {
+  const code = err?.code || "";
+  if (code === "permission-denied") {
+    return new Error(`${what} не принято: раунд уже закрыт или состав команд изменился. Обновите страницу и повторите.`);
+  }
+  if (code === "unavailable" || code === "deadline-exceeded") {
+    return new Error(`${what} не отправлено: нет связи. Проверьте интернет и повторите.`);
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
 export async function castVote(code, { roundId, teamId, selected }) {
   requireOnline("Нет подключения к интернету. Голос не отправлен.");
   const roomCode = validateCode(code);
@@ -159,14 +172,16 @@ export async function castVote(code, { roundId, teamId, selected }) {
     throw new Error("Выберите хотя бы один вариант.");
   }
   const voteId = `${roundId}_${uid}`;
-  await setDoc(doc(db, "rooms", roomCode, "votes", voteId), {
-    voteId,
-    uid,
-    roundId,
-    teamId,
-    selected,
-    at: serverTimestamp()
-  }, { merge: false });
+  try {
+    await setDoc(doc(db, "rooms", roomCode, "votes", voteId), {
+      voteId,
+      uid,
+      roundId,
+      teamId,
+      selected,
+      at: serverTimestamp()
+    }, { merge: false });
+  } catch (err) { throw battleWriteError(err, "Голос"); }
 }
 
 // Чтение голосов раунда (для ведущего и капитанов).
@@ -204,14 +219,16 @@ export async function makeCaptainDecision(code, { roundId, teamId, decision, tie
   const uid = State.user?.uid;
   if (!uid) throw new Error("Нужно войти в аккаунт.");
   const decisionId = tiebreak ? `${roundId}_tb_${uid}` : `${roundId}_${uid}`;
-  await setDoc(doc(db, "rooms", roomCode, "captainDecisions", decisionId), {
-    decisionId,
-    uid,
-    roundId,
-    teamId,
-    decision,
-    at: serverTimestamp()
-  }, { merge: false });
+  try {
+    await setDoc(doc(db, "rooms", roomCode, "captainDecisions", decisionId), {
+      decisionId,
+      uid,
+      roundId,
+      teamId,
+      decision,
+      at: serverTimestamp()
+    }, { merge: false });
+  } catch (err) { throw battleWriteError(err, "Решение капитана"); }
 }
 
 // Чтение решений капитанов раунда.

@@ -1684,6 +1684,84 @@ function battleCases() {
             ]
         },
         {
+            name: "Battle: капитан-гость (анонимный вход) создаёт решение в фазе ответа",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "guestcap", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/rooms/r1/captainDecisions/1_guestcap`,
+                method: "create",
+                resource: {
+                    data: {
+                        decisionId: "1_guestcap",
+                        uid: "guestcap",
+                        roundId: 1,
+                        teamId: "team1",
+                        decision: 0,
+                        at
+                    }
+                },
+                time: at
+            },
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guestcap` }], result: { value: false } },
+                ...battleRoomMocks(),
+                ...battleDocMocks({ currentRound: { index: 1, status: "answering" } }),
+                ...battlePlayerMocks("guestcap", { isCaptain: true, teamId: "team1" })
+            ]
+        },
+        {
+            name: "Battle: гость-не капитан не создаёт решение",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guestplayer", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/rooms/r1/captainDecisions/1_guestplayer`,
+                method: "create",
+                resource: {
+                    data: {
+                        decisionId: "1_guestplayer",
+                        uid: "guestplayer",
+                        roundId: 1,
+                        teamId: "team1",
+                        decision: 0,
+                        at
+                    }
+                },
+                time: at
+            },
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guestplayer` }], result: { value: false } },
+                ...battleRoomMocks(),
+                ...battleDocMocks({ currentRound: { index: 1, status: "answering" } }),
+                ...battlePlayerMocks("guestplayer", { teamId: "team1" })
+            ]
+        },
+        {
+            name: "Battle: капитан-гость не пишет решение за чужую команду",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guestcap2", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/rooms/r1/captainDecisions/1_guestcap2`,
+                method: "create",
+                resource: {
+                    data: {
+                        decisionId: "1_guestcap2",
+                        uid: "guestcap2",
+                        roundId: 1,
+                        teamId: "team1",
+                        decision: 0,
+                        at
+                    }
+                },
+                time: at
+            },
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guestcap2` }], result: { value: false } },
+                ...battleRoomMocks(),
+                ...battleDocMocks({ currentRound: { index: 1, status: "answering" } }),
+                ...battlePlayerMocks("guestcap2", { isCaptain: true, teamId: "team2" })
+            ]
+        },
+        {
             name: "Battle: не-капитан не создаёт решение",
             expectation: "DENY",
             request: {
