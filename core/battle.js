@@ -242,6 +242,41 @@ export async function readCaptainDecisions(code, roundId) {
   return decisions;
 }
 
+// Собственное состояние участника на раунд: голос и решение капитана.
+// Нужно интерфейсу игрока для восстановления после перезагрузки страницы
+// (дефект D5): battle-play применяет сохранённый vote/decision только к
+// своему состоянию, не трогая локальный выбор (см. applyOwn).
+//
+// Документы читаются по ID "{roundId}_{uid}": участник видит по правилам
+// только свои документы, общий запрос по roundId ему недоступен.
+// У votes и captainDecisions нет ветки resource == null в правилах, поэтому
+// отсутствующий документ права на чтение не даёт (permission-denied) —
+// это «документа нет», а не ошибка: возвращаем пустое состояние.
+// tiebreak-решение ("{roundId}_tb_{uid}") не читаем: спор закрывает ведущий.
+export async function getOwnBattleState(code, roundId) {
+  const roomCode = validateCode(code);
+  const uid = State.user?.uid;
+  if (!uid) return { vote: null, decision: null };
+  const ownId = `${roundId}_${uid}`;
+  const readOwn = async (col) => {
+    try {
+      const snap = await getDoc(doc(db, "rooms", roomCode, col, ownId));
+      return snap.exists() ? snap.data() : null;
+    } catch (err) {
+      if (err?.code === "permission-denied") return null;
+      throw err;
+    }
+  };
+  const [vote, decision] = await Promise.all([
+    readOwn("votes"),
+    readOwn("captainDecisions")
+  ]);
+  return {
+    vote: Array.isArray(vote?.selected) ? vote.selected : null,
+    decision: decision?.decision || null
+  };
+}
+
 // ---------- Замены: rooms/{code}/substitutions/{round}_{ts} ----------
 
 // Подписка на все замены битвы.
