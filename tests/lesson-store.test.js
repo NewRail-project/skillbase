@@ -87,6 +87,57 @@ test("setupPractical идемпотентна: повторный вызов н�
   assert.equal(store.get(`rooms/${R}/practicalTasks/a`).status, "open", "открытое задание не сброшено в draft");
 });
 
+// ---- Два механизма практики: занятие и «таблица после Battle» ----
+
+test("практика: маркер источника — в закрытом документе ключей, публичные задания его не содержат", async () => {
+  await practical.setupPractical(R, plan, { source: "lesson" });
+  for (const team of ["a", "b"]) {
+    assert.equal(store.get(`rooms/${R}/battleKeys/practical_${team}`).source, "lesson");
+    assert.ok(!("source" in store.get(`rooms/${R}/practicalTasks/${team}`)), "в practicalTasks новых полей нет (правила их не допускают)");
+  }
+});
+
+test("практика: задания другого механизма не подменяются — возвращается conflict, данные целы", async () => {
+  await practical.setupPractical(R, plan, { source: "battle" });
+  await practical.setTaskStatus(R, "a", "open");
+  const before = JSON.stringify([...store.entries()].filter(([k]) => /practical/.test(k)));
+  const other = normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("ДРУГАЯ А"), b: task("ДРУГАЯ Б") } });
+  const res = await practical.setupPractical(R, other, { source: "lesson" });
+  assert.deepEqual(res, { created: 0, conflict: true, owner: "battle" });
+  assert.equal(JSON.stringify([...store.entries()].filter(([k]) => /practical/.test(k))), before, "ни один документ не изменился");
+  assert.equal(store.get(`rooms/${R}/practicalTasks/a`).title, "А");
+  // И наоборот.
+  store.clear();
+  await practical.setupPractical(R, plan, { source: "lesson" });
+  assert.equal((await practical.setupPractical(R, other, { source: "battle" })).owner, "lesson");
+});
+
+test("практика: повторный запуск своего механизма — без конфликта и без перезаписи", async () => {
+  await practical.setupPractical(R, plan, { source: "lesson" });
+  await practical.setTaskStatus(R, "b", "open");
+  const again = await practical.setupPractical(R, plan, { source: "lesson" });
+  assert.deepEqual(again, { created: 0, conflict: false, owner: null });
+  assert.equal(store.get(`rooms/${R}/practicalTasks/b`).status, "open");
+});
+
+test("практика: старые комнаты (задания без маркера) работают с любым механизмом", async () => {
+  await practical.setupPractical(R, plan);
+  for (const team of ["a", "b"]) {
+    const k = store.get(`rooms/${R}/battleKeys/practical_${team}`);
+    delete k.source;
+    store.set(`rooms/${R}/battleKeys/practical_${team}`, k);
+  }
+  assert.equal((await practical.setupPractical(R, plan, { source: "lesson" })).conflict, false);
+  assert.equal((await practical.setupPractical(R, plan, { source: "battle" })).conflict, false);
+});
+
+test("комната занятия: таблица после Battle в ней не включается (структурная проверка)", () => {
+  const br = readFileSync(new URL("../ui/pages/battle-room.js", import.meta.url), "utf8");
+  const rm = readFileSync(new URL("../ui/pages/room.js", import.meta.url), "utf8");
+  assert.match(br, /if \(!lessonRoom && hasTables\(set\)\)/);
+  assert.match(rm, /lessonRoom: Boolean\(local\.room\?\.lesson\)/);
+});
+
 test("капитан: черновик и отправка пишут только известные ячейки, отправка фиксирует статус", async () => {
   await practical.setupPractical(R, plan);
   const pub = store.get(`rooms/${R}/practicalTasks/a`);
@@ -402,6 +453,52 @@ test("ensureLessonHistorySaved: автосохранение отчёта", asyn
   const resNoEntry = await lesson.ensureLessonHistorySaved({ code: R2 });
   assert.equal(resNoEntry.saved, false);
   assert.equal(resNoEntry.reason, "no-entry-history");
+});
+
+// ---- Ручные решения преподавателя и принадлежность истории ----
+
+test("решения преподавателя: хранятся в комнате, чистятся, и автосохранение истории их не теряет", async () => {
+  seedRoom("report");
+  store.set(`roomHistory/${R}`, { code: R, testTitle: "Входной", participants: [{ uid: "u1", name: "Иван" }], studentsDetail: [{ uid: "u1", name: "Иван", status: "graded", correctCount: 7, total: 10, answered: 10 }] });
+  await lesson.saveLessonDecisions(R, { u1: { grade: 5, reason: "Отличная работа" }, u2: { grade: 9 }, u3: { grade: "5" } });
+  const dec = store.get(`testKeys/lessondec__${R}`);
+  assert.deepEqual(dec.decisions, { u1: { grade: 5, reason: "Отличная работа" } }, "неверные оценки отброшены");
+  assert.equal(dec.orgId, "o1");
+  assert.equal(dec.authorId, "captain1", "поля соответствуют правилу create testKeys: orgId == своя организация, authorId == uid");
+  assert.ok(!("lessonDecisions" in store.get(`rooms/${R}`)), "в документе комнаты (читают все) оценок нет");
+  assert.deepEqual(await lesson.readLessonDecisions(R), { u1: { grade: 5, reason: "Отличная работа" } });
+  const res = await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(res.saved, true);
+  const person = store.get(`lessonHistory/${R}`).report.people.find((p) => p.uid === "u1");
+  assert.deepEqual(person.decision, { grade: 5, reason: "Отличная работа" }, "решение попало в неизменяемую историю");
+});
+
+test("автосохранение без решений: итоговой оценки нет (не придумывается)", async () => {
+  seedRoom("report");
+  store.set(`roomHistory/${R}`, { code: R, testTitle: "Входной", participants: [{ uid: "u1", name: "Иван" }], studentsDetail: [{ uid: "u1", name: "Иван", status: "graded", correctCount: 7, total: 10, answered: 10 }] });
+  await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(store.get(`lessonHistory/${R}`).report.people.find((p) => p.uid === "u1").decision, null);
+});
+
+test("история принадлежит ведущему и организации комнаты: чужие получают отказ без записи", async () => {
+  const report = { lesson: { topic: "Т" }, participants: 0 };
+  // Комната другого ведущего той же организации (например, открыл администратор).
+  store.set(`rooms/${R}`, { code: R, hostId: "someone-else", orgId: "o1", lesson: { stage: "report" } });
+  assert.deepEqual(await lesson.saveLessonHistory({ code: R, report }), { saved: false, reason: "not-host" });
+  assert.ok(!store.has(`lessonHistory/${R}`));
+  // Комната другой организации.
+  store.set(`rooms/${R}`, { code: R, hostId: "captain1", orgId: "o2", lesson: { stage: "report" } });
+  assert.deepEqual(await lesson.saveLessonHistory({ code: R, report }), { saved: false, reason: "other-org" });
+  assert.ok(!store.has(`lessonHistory/${R}`));
+  // Своя комната: организация записывается из комнаты и совпадает с правилом (orgId == своя).
+  store.set(`rooms/${R}`, { code: R, hostId: "captain1", orgId: "o1", lesson: { stage: "report" } });
+  assert.deepEqual(await lesson.saveLessonHistory({ code: R, report }), { saved: true });
+  const doc = store.get(`lessonHistory/${R}`);
+  assert.equal(doc.orgId, "o1");
+  assert.equal(doc.hostId, "captain1");
+  // Набор полей — ровно из белого списка правила lessonHistory (keys().hasOnly).
+  const allowed = ["key", "code", "version", "orgId", "hostId", "hostName", "topic", "subjectName", "createdAtMs", "finishedAtMs", "finalCode", "report", "savedAt"];
+  assert.deepEqual(Object.keys(doc).filter((k) => !allowed.includes(k)), [], "лишних полей нет — правило не отклонит запись");
 });
 
 test("saveLessonHistory: обработка гонки", async () => {

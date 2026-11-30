@@ -34,7 +34,7 @@ function message(text) {
 //   в момент отрисовки, поэтому поздно догрузившийся профиль не теряется.
 //   backHref   — ссылка «Вернуться» на отдельной странице экрана (#room/КОД/screen).
 // Возвращает DOM-элемент (один и тот же для одинаковых параметров).
-export function mountBattle({ code, kind, uid, test, players = [], getPlayers = null, backHref = "", liveInfo = {}, now = () => Date.now(), onToast = () => {}, getPresence = null, loadTest = null, isObserver = false }) {
+export function mountBattle({ code, kind, uid, test, players = [], getPlayers = null, backHref = "", lessonRoom = false, liveInfo = {}, now = () => Date.now(), onToast = () => {}, getPresence = null, loadTest = null, isObserver = false }) {
   const key = `${code}|${kind}|${uid}`;
   if (current?.key === key) return current.el;
   disposeBattle();
@@ -101,7 +101,10 @@ export function mountBattle({ code, kind, uid, test, players = [], getPlayers = 
         // Таблица после Battle хранится в наборе теста (закрытый документ testKeys).
         const set = await loadBattleSet(test?.id);
         if (disposed) return;
-        if (hasTables(set)) practical = mountBattlePractical({ kind: "host", code, uid, tables: set.tables, onToast });
+        // В комнате занятия практику ведёт сценарий урока (core/lesson-plan.js):
+        // таблица после Battle из набора теста там не включается — два механизма
+        // независимы и не делят задания команд.
+        if (!lessonRoom && hasTables(set)) practical = mountBattlePractical({ kind: "host", code, uid, tables: set.tables, onToast });
         reportPanel = buildBattleReportPanel({ code, onToast });
         hostView = buildBattleHost({
           game, test: bank, players, onToast, getPresence,
@@ -118,7 +121,8 @@ export function mountBattle({ code, kind, uid, test, players = [], getPlayers = 
               onToast(err?.message || "Итоги не сохранены в историю.", "error");
             }
             // Битва завершена: готовим таблицы (идемпотентно, при перезагрузке безопасно).
-            await practical?.begin();
+            try { await practical?.begin(); }
+            catch (err) { onToast(err?.message || "Таблица после Battle не подготовлена.", "error"); }
             reportPanel?.show();
             return { snapshot: snap };
           }

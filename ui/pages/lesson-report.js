@@ -10,7 +10,7 @@ import { h } from "../../shared/dom.js";
 import { State } from "../../core/auth.js";
 import { loadCss } from "../../shared/load-css.js";
 import { getRoom, getRoomHistory } from "../../core/rooms.js";
-import { saveLessonHistory, loadLessonHistory, lessonErrorText } from "../../core/lesson-store.js";
+import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, readLessonDecisions } from "../../core/lesson-store.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "../../core/practical-store.js";
 import { buildLessonReport, practicalForReport, cleanDecisions } from "../../core/lesson-report.js";
 import { reportPlanOfRun } from "../../core/lesson-plan.js";
@@ -63,7 +63,15 @@ async function render(page, code) {
     return;
   }
   const practical = practicalForReport({ snapshot, confirmed });
-  const decisions = {};
+  // Решения, внесённые раньше (страницу закрывали или перезагружали), возвращаются.
+  const decisions = { ...(await readLessonDecisions(code)) };
+  let decisionsTimer = null;
+  const persistDecisions = () => {
+    clearTimeout(decisionsTimer);
+    decisionsTimer = setTimeout(() => {
+      saveLessonDecisions(code, decisions).catch(err => console.warn("Решения не сохранены:", err));
+    }, 600);
+  };
   const box = h("div", {});
   const assemble = () => buildLessonReport({
     plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
@@ -72,7 +80,7 @@ async function render(page, code) {
   let report = assemble();
   const paint = () => box.replaceChildren(buildReportView(report, {
     editable: true, decisions,
-    onDecision: (uid, value) => { if (value) decisions[uid] = value; else delete decisions[uid]; }
+    onDecision: (uid, value) => { if (value) decisions[uid] = value; else delete decisions[uid]; persistDecisions(); }
   }));
   paint();
 
@@ -92,6 +100,13 @@ async function render(page, code) {
       report = assemble();
       const result = await saveLessonHistory({ code, report, finalCode: run.finalRoomCode || "" });
       status.textContent = "";
+      if (!result.saved && (result.reason === "not-host" || result.reason === "other-org")) {
+        alertBox.textContent = result.reason === "not-host"
+          ? "Сохранить занятие в историю может только ведущий этой комнаты."
+          : "Комната принадлежит другой организации: сохранение недоступно.";
+        saving = false; saveBtn.disabled = false;
+        return;
+      }
       toast(result.saved ? "Занятие сохранено в историю." : "Это занятие уже сохранено ранее.", result.saved ? "success" : "info");
       window.location.hash = "#lesson-history";
     } catch (err) {

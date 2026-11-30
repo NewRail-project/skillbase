@@ -2334,6 +2334,38 @@ function battleCases() {
         },
         // ---------- закрытые ключи вопросов ----------
         {
+            name: "Решения преподавателя (testKeys/lessondec__): сотрудник организации создаёт — разрешено",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/testKeys/lessondec__ABCD23`, method: "create", requestResource: true },
+            newDoc: { kind: "lessonDecisions", code: "ABCD23", orgId: ORG, authorId: "teacher1", decisions: { u1: { grade: 5, reason: "ok" } }, updatedAt: ISO },
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            name: "Решения преподавателя: сотрудник организации читает — разрешено",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/testKeys/lessondec__ABCD23`, method: "get" },
+            resource: { data: { kind: "lessonDecisions", orgId: ORG, authorId: "teacher1", decisions: { u1: { grade: 5, reason: "ok" } } } },
+            functionMocks: [...profileMocks("teacher1", "teacher")]
+        },
+        {
+            name: "Решения преподавателя: сотрудник другой организации не читает — отказ",
+            expectation: "DENY",
+            request: { auth: { uid: "admin2" }, path: `${DB}/testKeys/lessondec__ABCD23`, method: "get" },
+            resource: { data: { kind: "lessonDecisions", orgId: ORG, authorId: "teacher1", decisions: { u1: { grade: 5, reason: "ok" } } } },
+            functionMocks: [...profileMocks("admin2", "admin", "org-other")]
+        },
+        {
+            name: "Решения преподавателя: студент не читает оценки — отказ",
+            expectation: "DENY",
+            request: { auth: { uid: "student1" }, path: `${DB}/testKeys/lessondec__ABCD23`, method: "get" },
+            resource: { data: { kind: "lessonDecisions", orgId: ORG, authorId: "teacher1", decisions: { u1: { grade: 5, reason: "ok" } } } },
+            functionMocks: [...profileMocks("student1", "student"), {
+                function: "get",
+                args: [{ exactValue: `${DB}/tests/lessondec__ABCD23` }],
+                result: { value: null }
+            }]
+        },
+        {
             name: "Battle: игрок без попытки не читает testKeys",
             expectation: "DENY",
             request: {

@@ -216,7 +216,10 @@ function createPracticalMount(kind, { code, getRoom, getMe }) {
       setup: async () => {
         const plan = await loadLessonPlan(run().planId);
         if (!plan) throw new Error("План занятия не найден: проверьте, что сценарий не удалён.");
-        await setupPractical(code, plan);
+        const res = await setupPractical(code, plan, { source: "lesson" });
+        if (res?.conflict) {
+          throw new Error("В комнате уже есть таблица практики, созданная механизмом «таблица после Battle» из набора теста. Задания занятия не подменяют её: уберите таблицу из набора теста или проведите занятие в новой комнате.");
+        }
       },
       setStatus: (team, status) => setTaskStatus(code, team, status),
       loadKeys: (team) => loadKeys(code, team),

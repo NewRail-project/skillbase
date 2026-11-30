@@ -42,9 +42,23 @@ const subscribeDoc = (ref, onData, onError) => onSnapshot(
 // Создаёт задания и ключи ИЗ ПЛАНА одним батчем. Идемпотентно: если задание
 // команды уже есть (обновили страницу, нажали дважды), оно не перезаписывается —
 // ответы и статусы не теряются.
-export async function setupPractical(code, plan) {
+// Два независимых механизма кладут задания в одни и те же документы комнаты:
+//   source "lesson" — этап практики сценария занятия (план урока);
+//   source "battle" — таблица после Battle, заданная в наборе теста.
+// Источник записывается в закрытый документ ключей (battleKeys/practical_*:
+// там нет списка допустимых полей, а в practicalTasks правила его не пускают).
+// Если задания уже созданы ДРУГИМ механизмом, они не подменяются и не
+// перезаписываются: возвращается { conflict: true, owner }. Задания без
+// маркера (созданные до этой правки) считаются совместимыми с любым вызовом.
+export async function setupPractical(code, plan, { source = "lesson" } = {}) {
   requireOnline("Нет подключения к интернету. Задания не подготовлены.");
   const existing = await Promise.all(TEAMS.map(t => getDoc(taskRef(code, t))));
+  const owners = await Promise.all(TEAMS.map(async (t, i) => {
+    if (!existing[i].exists()) return null;
+    try { const k = await getDoc(keyRef(code, t)); return k.exists() ? (k.data().source || null) : null; } catch { return null; }
+  }));
+  const foreign = owners.find(o => o && o !== source);
+  if (foreign) return { created: 0, conflict: true, owner: foreign };
   const batch = writeBatch(db);
   let created = 0;
   TEAMS.forEach((team, i) => {
@@ -54,11 +68,11 @@ export async function setupPractical(code, plan) {
     batch.set(taskRef(code, team), {
       team, ...encodeTask(publicTask), status: TASK_STATUS.DRAFT, updatedAt: serverTimestamp()
     });
-    batch.set(keyRef(code, team), { kind: "practical", team, cells: keys, updatedAt: serverTimestamp() });
+    batch.set(keyRef(code, team), { kind: "practical", team, cells: keys, source, updatedAt: serverTimestamp() });
     created += 1;
   });
   if (created) await batch.commit();
-  return { created };
+  return { created, conflict: false, owner: null };
 }
 
 export async function setTaskStatus(code, team, status) {

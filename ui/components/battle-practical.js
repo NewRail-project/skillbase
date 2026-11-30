@@ -170,7 +170,11 @@ function mountHost({ code, tables, onToast }) {
   }
 
   const deps = {
-    setup: (c, plan) => setupPractical(c, plan),
+    setup: async (c, plan) => {
+      const res = await setupPractical(c, plan, { source: "battle" });
+      if (res?.conflict) throw new Error("В комнате уже есть практические задания занятия — таблица после Battle их не заменяет.");
+      return res;
+    },
     taskStatus: (c, team) => loadTaskStatus(c, team),
     setStatus: (c, team, st) => setTaskStatus(c, team, st),
     loadKeys: (c, team) => loadKeys(c, team),

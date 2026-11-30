@@ -78,6 +78,8 @@ export class BattleGame {
     this.lastExtra = null; // итог последнего решающего вопроса (для экранов)
     // Поля игроков, уже записанные в players/{uid} (launch пишет их до создания игры).
     this._fieldBase = playerBattleFields(this.state.roster);
+    // Флаг: была ли публикация с ошибкой и требует повторения.
+    this._publishDirty = false;
   }
 
   get phase() { return this.state.phase; }
@@ -118,6 +120,12 @@ export class BattleGame {
         tiebreakStartedAt: cr.tiebreakStartedAt || null, tied: cr.tiebreak || {}
       };
     }
+    // Восстанавливаем счётчики голосов из текущего раунда (дефект D3).
+    // voted лежит в doc.currentRound.voted (см. _publish: currentRound: { ..., voted: this.voted }).
+    const v = cr && cr.voted;
+    if (v && v.a && typeof v.a === "object" && v.b && typeof v.b === "object") {
+      g.voted = { a: { ...v.a }, b: { ...v.b } };
+    }
     return g;
   }
 
@@ -154,50 +162,68 @@ export class BattleGame {
     this._fieldBase = next;
   }
 
+  // Публикация состояния битвы в Firestore.
+  // Флаг _publishDirty указывает, что предыдущая публикация упала и данные
+  // документа могут быть устаревшими; повторная публикация исправляет состояние.
+  // Тело обернуто в try/catch: при успехе флаг сбрасывается, при ошибке — ставится в true,
+  // ошибка пробрасывается дальше (для вызывающих — поведение не меняется).
   async _publish(extra = {}) {
-    const r = this.round;
-    const rs = this.state.roster;
-    await this._syncPlayerFields();
-    await this.store.saveBattle({
-      phase: this.state.phase,
-      scores: this.state.scores,
-      bonuses: this.state.bonuses,
-      correctAnswers: this.state.correctAnswers,
-      rope: this.rope(),
-      captains: rs.captains,
-      teams: rs.teams,
-      reserve: rs.reserve,
-      substituted: rs.substituted,
-      eliminated: rs.eliminated,
-      availableFrom: rs.availableFrom,
-      availableTo: rs.availableTo,
-      roundSummaries: this.state.rounds.map(summarizeRound),
-      suddenDeath: {
-        winner: this.state.suddenDeath.winner,
-        rounds: this.state.suddenDeath.rounds.map((x) => ({ reason: x.reason, winner: x.winner ?? null, next: Boolean(x.next) }))
-      },
-      extraIndex: this.extraIndex,
-      lastExtra: this.lastExtra,
-      winner: this.state.winner,
-      tie: Boolean(this.state.tie),
-      finishedEarly: this.state.finishedEarly,
-      currentRound: r ? {
-        index: r.index,
-        kind: r.kind,
-        status: PHASE_TO_ROUND[this.state.phase] || ROUND_STATES.OPEN,
-        questionId: r.question.id,
-        type: r.question.type,
-        optionCount: r.question.optionCount,
-        durationSec: this.state.settings.questionSeconds,
-        startedAt: r.startedAt,
-        modes: r.modes,
-        closedAt: r.closedAt,
-        tiebreakStartedAt: r.tiebreakStartedAt,
-        tiebreak: r.tied,
-        voted: this.voted,
+    try {
+      const r = this.round;
+      const rs = this.state.roster;
+      await this._syncPlayerFields();
+      // Добавляем correct в публикуемый документ, если игра в фазе Question Result
+      // и вопрос имеет массив correctanswers. Это нужно для повторной публикации
+      // (retry) и публикации после восстановления (загрузка страницы).
+      const publishExtra = {
+        ...(this.state.phase === PHASES.QUESTION_RESULT && r.question && Array.isArray(r.question.correct) ? { correct: r.question.correct } : {}),
         ...extra
-      } : null
-    });
+      };
+      await this.store.saveBattle({
+        phase: this.state.phase,
+        scores: this.state.scores,
+        bonuses: this.state.bonuses,
+        correctAnswers: this.state.correctAnswers,
+        rope: this.rope(),
+        captains: rs.captains,
+        teams: rs.teams,
+        reserve: rs.reserve,
+        substituted: rs.substituted,
+        eliminated: rs.eliminated,
+        availableFrom: rs.availableFrom,
+        availableTo: rs.availableTo,
+        roundSummaries: this.state.rounds.map(summarizeRound),
+        suddenDeath: {
+          winner: this.state.suddenDeath.winner,
+          rounds: this.state.suddenDeath.rounds.map((x) => ({ reason: x.reason, winner: x.winner ?? null, next: Boolean(x.next) }))
+        },
+        extraIndex: this.extraIndex,
+        lastExtra: this.lastExtra,
+        winner: this.state.winner,
+        tie: Boolean(this.state.tie),
+        finishedEarly: this.state.finishedEarly,
+        currentRound: r ? {
+          index: r.index,
+          kind: r.kind,
+          status: PHASE_TO_ROUND[this.state.phase] || ROUND_STATES.OPEN,
+          questionId: r.question.id,
+          type: r.question.type,
+          optionCount: r.question.optionCount,
+          durationSec: this.state.settings.questionSeconds,
+          startedAt: r.startedAt,
+          modes: r.modes,
+          closedAt: r.closedAt,
+          tiebreakStartedAt: r.tiebreakStartedAt,
+          tiebreak: r.tied,
+          voted: this.voted,
+          ...publishExtra
+        } : null
+      });
+      this._publishDirty = false;
+    } catch (err) {
+      this._publishDirty = true; // повторим на следующем шаге автохода
+      throw err;                    // поведение ошибки для вызывающих не меняется
+    }
   }
 
   async startNextQuestion() {
@@ -324,7 +350,18 @@ export class BattleGame {
     const r = this.round;
     if (!r) throw new Error("Нет открытого раунда.");
     const done = this.state.rounds.find((x) => x.index === r.index && x.kind === r.kind);
-    if (done) return done; // повторное событие
+    if (done) {
+      // Раунд уже в state, а фаза — нет: классический случай перезагрузки
+      // ведущего, когда saveRound прошёл, а публикация не удалась (документ
+      // остался voting). Без перевода фазы игра зависает и не продолжится.
+      if (this.phase !== PHASES.QUESTION_RESULT && this.phase !== PHASES.FINISHED) {
+        try {
+          await this._go(PHASES.QUESTION_RESULT);
+          await this._publish();
+        } catch { /* публикация повторится на следующем шаге (флаг _publishDirty) */ }
+      }
+      return done;
+    }
     const votes = (await this.store.readVotes(r.index)) || {};
     const decisions = (await this.store.readDecisions?.(r.index)) || {};
     const choices = (await this.store.readChoices?.(r.index)) || {};
@@ -366,6 +403,10 @@ export class BattleGame {
   // Порядок: подтянуть выбор капитанов → обновить счётчики → время вышло? →
   // все ответили? → спор → закрытие. Операции идемпотентны, шаг можно повторять.
   async autoStep() {
+    // Повтор неудавшейся публикации: документ мог устареть при обрыве связи.
+    if (this._publishDirty) {
+      try { await this._publish(); } catch { /* связь вернётся — повторим дальше */ }
+    }
     const r = this.round;
     if (this.phase === PHASES.SUDDEN_DEATH) return this.suddenStep();
     if (!r) return "idle";

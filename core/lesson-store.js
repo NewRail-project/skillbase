@@ -26,7 +26,7 @@ import { splitForStorage } from "./test-storage.js";
 import { encodeRows, decodeRows, encodeTask, decodeTask } from "./practical.js";
 import { emptyTest } from "./test-schema.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "./practical-store.js";
-import { buildLessonReport, practicalForReport } from "./lesson-report.js";
+import { buildLessonReport, practicalForReport, cleanDecisions } from "./lesson-report.js";
 
 export const planDocId = (id) => `lesson__${id}`;
 
@@ -287,12 +287,21 @@ export async function saveLessonHistory({ code, report, finalCode = "" }) {
   const uid = State?.user?.uid;
   const existing = await getDoc(histRef(roomCode));
   if (existing.exists()) return { saved: false, reason: "exists" };
+  // Организация и ведущий берутся из КОМНАТЫ, а не только из профиля того, кто
+  // нажал «сохранить»: история принадлежит ведущему комнаты (правило lessonHistory
+  // требует hostId == auth.uid и orgId == своя организация). Администратор или
+  // другая вкладка другого пользователя получают понятный отказ, а не чужую запись.
+  const room = await getRoom(roomCode).catch(() => null);
+  const myOrg = State?.profile?.orgId;
+  const orgId = room?.orgId || myOrg;
+  if (myOrg && orgId !== myOrg) return { saved: false, reason: "other-org" };
+  if (room?.hostId && uid && room.hostId !== uid) return { saved: false, reason: "not-host" };
   const snapshot = JSON.parse(JSON.stringify(report)); // чистая копия без undefined
   const encodedSnapshot = encodeReport(snapshot);
   try {
     await setDoc(histRef(roomCode), {
       key: roomCode, code: roomCode, version: 1,
-      orgId: State?.profile?.orgId, hostId: uid, hostName: report?.lesson?.hostName || "",
+      orgId, hostId: uid, hostName: report?.lesson?.hostName || "",
       topic: report?.lesson?.topic || "", subjectName: report?.lesson?.subjectName || "",
       createdAtMs: report?.lesson?.dateMs ?? null, finishedAtMs: Date.now(),
       finalCode, report: encodedSnapshot, savedAt: serverTimestamp()
@@ -337,10 +346,42 @@ export async function ensureLessonHistorySaved({ code }) {
   const practical = practicalForReport({ snapshot, confirmed });
   const report = buildLessonReport({
     plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
-    entry, final, battle: entry.battle || null, practical, decisions: {}
+    // Ручные решения преподавателя (итоговые оценки), сохранённые в комнате на странице
+    // отчёта: автосохранение не должно записать в неизменяемую историю пустые решения.
+    entry, final, battle: entry.battle || null, practical, decisions: await readLessonDecisions(roomCode)
   });
 
   return await saveLessonHistory({ code: roomCode, report, finalCode: run.finalRoomCode || "" });
+}
+
+// Ручные решения преподавателя по оценкам (uid → { grade, reason }) хранятся,
+// пока отчёт не сохранён в историю (она неизменяема). Документ лежит в testKeys
+// под id «lessondec__КОД»: читают и пишут только сотрудники организации, а
+// студент и гость — нет (id не совпадает ни с одним тестом, правило проверяет
+// get(tests/id)). В документе комнаты оценки хранить нельзя: комната читается
+// любым вошедшим пользователем и гостем.
+export const decisionsDocId = (code) => `lessondec__${normalizeRoomCode(code) || String(code)}`;
+
+export async function saveLessonDecisions(code, decisions) {
+  requireOnline("Нет подключения к интернету. Решения не сохранены.");
+  const uid = State?.user?.uid;
+  const orgId = State?.profile?.orgId;
+  if (!uid || !orgId) throw new Error("Нужно войти в аккаунт.");
+  await setDoc(doc(db, "testKeys", decisionsDocId(code)), {
+    kind: "lessonDecisions", code: normalizeRoomCode(code) || String(code),
+    orgId, authorId: uid, decisions: cleanDecisions(decisions), updatedAt: serverTimestamp()
+  });
+}
+
+// Прочитанное повреждённое или недоступное — пустые решения, а не ошибка.
+export async function readLessonDecisions(code) {
+  try {
+    const snap = await getDoc(doc(db, "testKeys", decisionsDocId(code)));
+    return snap.exists() ? cleanDecisions(snap.data().decisions) : {};
+  } catch (err) {
+    console.warn("Решения преподавателя не прочитаны:", err?.code || err?.message || err);
+    return {};
+  }
 }
 
 export async function loadLessonHistory(code) {

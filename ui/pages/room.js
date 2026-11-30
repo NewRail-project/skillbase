@@ -3914,6 +3914,8 @@ function battleView(kind) {
     players: battlePlayers(),
     getPlayers: battlePlayers,
     backHref: isScreenRoute() ? `#room/${local.room?.code || local.code}` : "",
+    // Комната занятия: практика — этап сценария, не «таблица после Battle».
+    lessonRoom: Boolean(local.room?.lesson),
     liveInfo: kind === "host" ? battleLiveInfo() : {},
     getPresence: kind === "host" ? battlePresence : null,
     loadTest: loadTestPublic,
