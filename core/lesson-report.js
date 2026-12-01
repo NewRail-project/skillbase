@@ -140,6 +140,44 @@ function practicalSummary(practical) {
   };
 }
 
+// ---------- Сопоставление участников между комнатами ----------
+// Итоговый тест идёт в связанной комнате. Обычно участник там тот же (тот же uid),
+// но гость, зашедший с другого устройства или после очистки сессии, получает
+// новый uid. Тогда его результаты не соединялись: в отчёте появлялись две строки.
+// Сопоставляем по ФИО, но только однозначно: имя встречается РОВНО один раз и
+// среди «якорных» участников, и среди несопоставленных в этой комнате.
+const nameKey = (name) => String(name ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
+
+// anchor: Map uid → { name }, other: Map uid → { name, ... }.
+// Возвращает { map: Map (uid якоря или свой → запись), matched: [{from, to, name}] }.
+export function alignByName(anchor, other) {
+  const anchorByName = new Map();
+  for (const [uid, d] of anchor) {
+    const key = nameKey(d?.name);
+    if (!key) continue;
+    anchorByName.set(key, [...(anchorByName.get(key) || []), uid]);
+  }
+  const loose = [...other].filter(([uid]) => !anchor.has(uid));
+  const looseByName = new Map();
+  for (const [uid, d] of loose) {
+    const key = nameKey(d?.name);
+    if (key) looseByName.set(key, [...(looseByName.get(key) || []), uid]);
+  }
+  const map = new Map(other);
+  const matched = [];
+  for (const [uid, d] of loose) {
+    const key = nameKey(d?.name);
+    const targets = anchorByName.get(key) || [];
+    if (!key || targets.length !== 1 || (looseByName.get(key) || []).length !== 1) continue;
+    const to = targets[0];
+    if (other.has(to)) continue; // у якоря уже есть своя запись в этой комнате
+    map.delete(uid);
+    map.set(to, d);
+    matched.push({ from: uid, to, name: d.name });
+  }
+  return { map, matched };
+}
+
 // ---------- Отчёт ----------
 
 // Игроки Battle: { uid, name, teamId, isCaptain, isReserve, substituted, eliminated,
@@ -149,8 +187,15 @@ export function buildLessonReport({
   battle = null, practical = null, decisions = {}
 } = {}) {
   const entryDetail = new Map((entry?.studentsDetail || []).map(d => [d.uid, d]));
-  const finalDetail = new Map((final?.studentsDetail || []).map(d => [d.uid, d]));
-  const battlePlayers = new Map((battle?.players || []).map(p => [p.uid, p]));
+  const finalRaw = new Map((final?.studentsDetail || []).map(d => [d.uid, d]));
+  const battleRaw = new Map((battle?.players || []).map(p => [p.uid, p]));
+  // Якорь — входной тест; итоговый тест и Battle подтягиваются к нему по ФИО,
+  // если у участника в другой комнате другой uid (однозначные совпадения).
+  const finalAligned = alignByName(entryDetail, finalRaw);
+  const finalDetail = finalAligned.map;
+  const battleAligned = alignByName(new Map([...entryDetail, ...finalDetail]), battleRaw);
+  const battlePlayers = battleAligned.map;
+  const matchedByName = finalAligned.matched.length + battleAligned.matched.length;
   const practicalInfo = practicalSummary(practical);
 
   const uids = new Set([...entryDetail.keys(), ...finalDetail.keys(), ...battlePlayers.keys()]);
@@ -240,6 +285,7 @@ export function buildLessonReport({
   if (!battle) notes.push("Battle не проводилась или её итоги не сохранены: этот компонент не учитывается.");
   if (!practicalInfo) notes.push("Практика не проводилась или результат не подтверждён: этот компонент не учитывается.");
   if (stagePlanned("final_test") && !final) notes.push("Итоговый тест не проведён или его история не сохранена: динамика недоступна.");
+  if (matchedByName) notes.push(`Результаты ${matchedByName} участ. соединены по ФИО: в другой комнате у них другой идентификатор (например, вход гостем с другого устройства). Проверьте их строки.`);
   notes.push("Время прохождения тестов в снимке Live не сохраняется, поэтому в отчёте его нет.");
   notes.push(PRACTICAL_CONTRIBUTION_NOTE);
   notes.push("Участие, вклад и командная работа считаются по Battle и практике: участие — доля вопросов Battle с голосом игрока; вклад — точность его голосов; командная работа — среднее из результата команды в Battle (очки к лучшей команде) и в практике. Нет данных — «—».");

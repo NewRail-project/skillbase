@@ -143,3 +143,57 @@ test("история Live: отчёт сохраняется при закрыт
   assert.match(guard, /run\.stage !== "report"/, "только на этапе «Отчёт»");
   assert.match(guard, /lesson-report\//, "не сохраняем, пока ведущий правит оценки на странице отчёта");
 });
+
+// ---------- сопоставление участников между комнатами ----------
+import { alignByName, buildLessonReport } from "../core/lesson-report.js";
+
+const det = (uid, name, c) => ({ uid, name, status: "graded", grade: c * 10, earned: c, max: 10, answered: 10, total: 10, correctCount: c });
+const plan = { topic: "Тема", stages: { entry_test: true, battle: false, practical: false, final_test: true, report: true } };
+const run = { id: "ABC123", stage: "report", done: { entry_test: true, final_test: true, report: true } };
+const report = (entry, final, battle = null) => buildLessonReport({ plan, run, hostName: "Иванов", dateMs: 1, entry: { studentsDetail: entry }, final: { studentsDetail: final }, battle });
+
+test("гость с другим uid в итоговой комнате соединяется по ФИО: одна строка с обоими результатами", () => {
+  const r = report([det("e1", "Иванов Иван", 4)], [det("f9", "иванов  иван", 9)]);
+  assert.equal(r.people.length, 1, "не две строки");
+  assert.equal(r.people[0].uid, "e1");
+  assert.ok(r.people[0].final, "итоговый результат подтянут");
+  assert.ok(r.notes.some((n) => /соединены по ФИО/.test(n)), "преподаватель видит, что соединено по имени");
+});
+
+test("тот же uid — сопоставление по имени не нужно и заметки нет", () => {
+  const r = report([det("u1", "Иванов Иван", 4)], [det("u1", "Иванов Иван", 9)]);
+  assert.equal(r.people.length, 1);
+  assert.ok(!r.notes.some((n) => /соединены по ФИО/.test(n)));
+});
+
+test("неоднозначные и разные имена не склеиваются", () => {
+  // два однофамильца во входном тесте
+  const dup = report([det("e1", "Петров Пётр", 3), det("e2", "Петров Пётр", 8)], [det("f1", "Петров Пётр", 9)]);
+  assert.equal(dup.people.length, 3, "не угадываем, кто из двух");
+  // совсем другое имя
+  const other = report([det("e1", "Иванов Иван", 3)], [det("f1", "Сидоров Сидор", 9)]);
+  assert.equal(other.people.length, 2);
+  // два незнакомых с одним именем в итоговой комнате
+  const loose = report([det("e1", "Иванов Иван", 3)], [det("f1", "Иванов Иван", 9), det("f2", "Иванов Иван", 5)]);
+  assert.equal(loose.people.length, 3);
+});
+
+test("alignByName: не затирает запись, которая уже есть у якоря в той же комнате", () => {
+  const anchor = new Map([["e1", { name: "Иванов Иван" }]]);
+  const other = new Map([["e1", { name: "Иванов Иван" }], ["x9", { name: "Иванов Иван" }]]);
+  const { map, matched } = alignByName(anchor, other);
+  assert.equal(matched.length, 0);
+  assert.equal(map.size, 2);
+});
+
+test("Battle-снимок с другим uid тоже подтягивается к участнику по ФИО", () => {
+  const bp = { uid: "b7", name: "Иванов Иван", teamId: "a", isCaptain: false, isReserve: false, substituted: false, eliminated: false, availableQuestions: 5, participatedQuestions: 5, accuracyPercent: 80, participationPercent: 100, battleGrade: 80 };
+  const r = buildLessonReport({
+    plan: { ...plan, stages: { ...plan.stages, battle: true } }, run: { ...run, done: { ...run.done, battle: true } },
+    hostName: "Иванов", dateMs: 1,
+    entry: { studentsDetail: [det("e1", "Иванов Иван", 4)] }, final: null,
+    battle: { winner: "a", scores: { a: 5, b: 3 }, players: [bp] }
+  });
+  assert.equal(r.people.length, 1);
+  assert.ok(r.people[0].battle?.available, "результат Battle попал к тому же человеку");
+});
