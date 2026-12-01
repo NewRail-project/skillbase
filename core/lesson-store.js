@@ -49,8 +49,12 @@ export async function listLessonPlans() {
   const orgId = State?.profile?.orgId;
   const uid = State?.user?.uid;
   if (!orgId || !uid) return [];
+  // Сценарий — общий для сотрудников организации, а не личный: фильтр только
+  // по orgId (правила testKeys: чтение — isStaffOf(orgId)). Старые документы
+  // с authorId/ownerId/creatorId остаются видимыми — привязка к автору при
+  // чтении не проверяется.
   const snap = await getDocs(query(collection(db, "testKeys"),
-    where("kind", "==", "lessonPlan"), where("orgId", "==", orgId), where("authorId", "==", uid)));
+    where("kind", "==", "lessonPlan"), where("orgId", "==", orgId)));
   return snap.docs.map(d => ({ id: d.data().lessonId || d.id.replace(/^lesson__/, ""), plan: normalizePlan(d.data().plan), updatedAt: d.data().updatedAt || null }))
     .sort((a, b) => String(a.plan.topic).localeCompare(String(b.plan.topic), "ru"));
 }

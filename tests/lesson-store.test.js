@@ -20,6 +20,21 @@ globalThis.__FB = {
   collection: (_db, ...segs) => ({ path: segs.join("/"), __col: true }),
   serverTimestamp: () => ({ __ts: true }),
   getDoc: async (ref) => snapOf(ref.path),
+  // getDocs для запросов вида query(collection, where...): фильтрация по ==.
+  getDocs: async (q) => {
+    const [col, ...conds] = q;
+    const prefix = `${col.path}/`;
+    const docs = [];
+    for (const [path, data] of store) {
+      if (!path.startsWith(prefix) || path.slice(prefix.length).includes("/")) continue;
+      const ok = conds.every((c) => {
+        const [f, op, v] = c.__where || [];
+        return op === "==" && data?.[f] === v;
+      });
+      if (ok) docs.push({ id: path.slice(prefix.length), data: () => clone(data) });
+    }
+    return { docs };
+  },
   setDoc: async (ref, data) => { writes.push(["set", ref.path]); store.set(ref.path, clone(data)); },
   updateDoc: async (ref, patch) => {
     if (!store.has(ref.path)) { const e = new Error("not-found"); e.code = "not-found"; throw e; }
@@ -528,5 +543,61 @@ test("saveLessonHistory: обработка гонки", async () => {
     assert.equal(store.get(`lessonHistory/${R3}`).topic, "Кто-то успел", "наш вызов не перезаписал документ");
   } finally {
     globalThis.__FB.setDoc = originalSetDoc;
+  }
+});
+
+// ---------- доступность сценариев между пользователями ----------
+
+test("сценарии общие для организации: другой преподаватель видит сценарий коллеги", async () => {
+  const prev = { ...globalThis.__SB.profile };
+  try {
+    globalThis.__SB.profile = { uid: "teacher1", role: "teacher", orgId: "o1" };
+    const id = await lesson.saveLessonPlan(null, plan);
+    // Второй преподаватель той же организации: список и открытие работают.
+    globalThis.__SB.profile = { uid: "teacher2", role: "teacher", orgId: "o1" };
+    const list = await lesson.listLessonPlans();
+    assert.deepEqual(list.map((p) => p.id), [id], "сценарий коллеги виден в списке");
+    assert.equal((await lesson.loadLessonPlan(id)).topic, plan.topic, "сценарий открывается по id");
+  } finally {
+    globalThis.__SB.profile = prev;
+  }
+});
+
+test("сценарии изолированы по организациям: чужая организация не видит список", async () => {
+  const prev = { ...globalThis.__SB.profile };
+  try {
+    globalThis.__SB.profile = { uid: "teacher1", role: "teacher", orgId: "o1" };
+    await lesson.saveLessonPlan(null, plan);
+    globalThis.__SB.profile = { uid: "teacher9", role: "teacher", orgId: "o2" };
+    assert.deepEqual(await lesson.listLessonPlans(), [], "сценарий чужой организации не попадает в список");
+  } finally {
+    globalThis.__SB.profile = prev;
+  }
+});
+
+test("сценарии не видны не-сотрудникам (роль не изменилась)", async () => {
+  const prevStaff = globalThis.__SB.staff;
+  const prevProfile = { ...globalThis.__SB.profile };
+  try {
+    globalThis.__SB.staff = false;
+    globalThis.__SB.profile = { uid: "student1", role: "student", orgId: "o1" };
+    assert.deepEqual(await lesson.listLessonPlans(), [], "студент не получает список сценариев");
+  } finally {
+    globalThis.__SB.staff = prevStaff;
+    globalThis.__SB.profile = prevProfile;
+  }
+});
+
+test("старые сценарии с ownerId/creatorId видны своей организации, чужой — нет", async () => {
+  const prev = { ...globalThis.__SB.profile };
+  try {
+    // Документ старого формата: вместо authorId — ownerId/creatorId, но orgId на месте.
+    store.set("testKeys/lesson__OLD1", { kind: "lessonPlan", lessonId: "OLD1", orgId: "o1", ownerId: "someone", creatorId: "someone", plan: normalizePlan(plan) });
+    store.set("testKeys/lesson__FOREIGN", { kind: "lessonPlan", lessonId: "FOREIGN", orgId: "o2", ownerId: "other", plan: normalizePlan(plan) });
+    globalThis.__SB.profile = { uid: "teacher2", role: "teacher", orgId: "o1" };
+    const list = await lesson.listLessonPlans();
+    assert.deepEqual(list.map((p) => p.id), ["OLD1"], "старый сценарий без authorId виден своей организации");
+  } finally {
+    globalThis.__SB.profile = prev;
   }
 });
