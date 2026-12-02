@@ -539,8 +539,13 @@ export function deriveConnectionState({
   error = null, memberConfirmed = false, roomLoaded = false,
   room = null, nowMs = Date.now(), timedOut = false
 } = {}) {
+  // Ошибка критичной подписки (room/own) важнее жизненного цикла:
+  // мёртвый listener не восстановится сам — клиент уходит на экран повтора (см.
+  // room.js, onlineHandler и connectionErrorPanel). Вторичные источники
+  // (players, scores…) сюда не попадают: connState передаёт только room/own.
+  if (error) return CONN.ERROR;
   if (!memberConfirmed || !roomLoaded) {
-    if (error || timedOut) return CONN.ERROR;
+    if (timedOut) return CONN.ERROR;
     return CONN.CONNECTING;
   }
   const lifecycle = roomLifecycle(room, nowMs);

@@ -103,7 +103,9 @@ let moveState = new Map(); // uid → { delta, until } значки ↑2 / ↓1
 let meterStreak = 0;       // серия, показанная над карточкой участника
 let pendingRect = null;    // позиции карточек до перерисовки (FLIP)
 const autoClosed = new Set();
+let closeInFlight = false;
 let lastSignature = null;
+const autoCloseWarned = new Set();
 let lastCrowdSig = null;  // подпись «толпы»: ответы/очки/состав участников
 let lastStepKey = null;   // «шаг» комнаты: смена вопроса/фазы/роли → плавный переход вида
 let lastBoardSig = null;
@@ -118,6 +120,10 @@ let finalTab = "overview";        // активная вкладка итого�
 let finalTabPanes = new Map();    // id вкладки → узел (кэш на текущую подпись данных)
 let finalMeta = { subject: "", topic: "" }; // предмет/тема теста для вкладки «Обзор»
 let duelEnsureBusy = false;        // автоматическое создание документа дуэлей — один поток
+// Запуск битвы: защита от двойного запуска
+let battleLaunchBusy = false;
+// Завершение ручного Live (guardFinishLive): один поток на нажатие
+let finishLiveBusy = false;
 // Одно действие ведущего за раз: двойное нажатие не должно закрыть
 // один раунд дважды и задвоить счёт серии.
 let duelWriteBusy = false;
@@ -170,6 +176,9 @@ function reset() {
   pendingRect = null;
   streakRef = null;
   autoClosed.clear();
+  autoCloseWarned.clear();
+  closeInFlight = false;
+  battleLaunchBusy = false;
   lastSignature = null;
   lastCrowdSig = null;
   lastStepKey = null;
@@ -615,6 +624,8 @@ export default async function RoomPage() {
   // работают только когда local.code и local.room заполнены.
   reset();
   const code = String(codeRaw || "").toUpperCase();
+  const startRoute = State.route;
+  const startParam = State.routeParam;
   let probeResult = null;
   try {
     probeResult = await probeRoom(code);
@@ -628,6 +639,8 @@ export default async function RoomPage() {
     page.appendChild(notFoundPanel());
     return page;
   }
+  // Guard A: устаревший запуск — роутер уже обновился при навигации
+  if (State.route !== startRoute || State.routeParam !== startParam) return page;
   local.code = code;
   local.room = decorateRoom(probeResult);
   local.roomLoaded = true;
@@ -733,6 +746,11 @@ export default async function RoomPage() {
   }
 
   // ---------- 3. Независимые подписки ----------
+  // Guard B: между Guard A и этой точкой были await'ы (ключи, роль) —
+  // пользователь мог уйти со страницы. Роутер отбросит этот результат по
+  // renderId, но подписки и таймеры создавать нельзя: cleanup для них
+  // уже не зарегистрируется (см. shared/app.js, проверка id !== renderId).
+  if (State.route !== startRoute || State.routeParam !== startParam) return page;
   // Пачки снапшотов (очки, раскрытия и реакции часто приходят вместе,
   // особенно у ведущего и на проекторе) дают один проход состояния на кадр:
   // requestAnimationFrame схлопывает подряд идущие wake() в один проход.
@@ -2141,7 +2159,9 @@ function hostView() {
   return wrap;
 }
 
-async function manualClose(room) {
+async function manualClose(room, { auto = false } = {}) {
+  if (closeInFlight) return;
+  closeInFlight = true;
   try {
     await closeQuestion({
       code: local.code,
@@ -2157,10 +2177,49 @@ async function manualClose(room) {
     // Снапшоты обновят состояние; принудительно перерисуем, чтобы
     // кнопка «Следующий вопрос» появилась сразу.
     lastSignature = null;
+    autoClosed.add(String(room.currentQuestionId));
     scheduleRender(null);
   } catch (err) {
     console.error("Закрытие вопроса:", err);
-    toast("Не удалось закрыть вопрос (нет сети?) — кнопка останется активной.", "error");
+    if (!auto) {
+      toast("Не удалось закрыть вопрос (нет сети?) — кнопка останется активной.", "error");
+    } else if (!autoCloseWarned.has(String(room.currentQuestionId))) {
+      toast("Не удалось закрыть вопрос (нет сети?) — кнопка останется активной.", "error");
+      autoCloseWarned.add(String(room.currentQuestionId));
+    }
+  } finally {
+    closeInFlight = false;
+  }
+}
+
+async function guardFinishLive() {
+  if (finishLiveBusy) return;
+  finishLiveBusy = true;
+  try {
+    const room = local.room;
+    if (room?.liveState === "completed") {
+      void manageHistorySave(true);
+      toast("Live уже завершён.", "info");
+      return;
+    }
+    await finishAutoTest(local.code);
+    // оптимистично обновим состояние
+    local.room = { ...local.room, liveState: "completed", registrationOpen: false };
+    lastSignature = null;
+    scheduleRender(null);
+    await manageHistorySave(true);
+    // Модульный historySavedCode заполняет manageHistorySave при успехе
+    // (наш локальный доступ к нему не нужен — сравниваем с кодом комнаты).
+    if (historySavedCode === local.code) {
+      toast("Live завершён и сохранён.", "success");
+    } else {
+      toast("Live завершён. История сохранится автоматически.", "success");
+    }
+  } catch (err) {
+    console.error("Завершение Live:", err);
+    toast(err?.message || "Не удалось завершить Live.", "error");
+  } finally {
+    finishLiveBusy = false;
   }
 }
 
@@ -2177,9 +2236,10 @@ function manageAutoClose() {
   const tick = () => {
     const left = openMsLeft();
     if (left === null) return;
+    // autoClosed добавляется только ПОСЛЕ успешного закрытия (см. manualClose):
+    // при сбое сети интервал повторяет попытку, после успеха — не закрывает дважды.
     if (left <= 0 && !autoClosed.has(questionId)) {
-      autoClosed.add(questionId);
-      manualClose(room);
+      manualClose(room, { auto: true });
     }
   };
   tick();
@@ -3112,7 +3172,8 @@ function manageHistorySave(force = false) {
   if (historySaveBusy || historySavedCode === local.code) return historySavePromise || undefined;
   const room = local.room;
   if (!room || role() !== "host" || !local.keysReady) return undefined;
-  const done = room.status === "closed"
+  const done = room?.liveState === "completed"
+    || room.status === "closed"
     || liveInfo().lifecycle === "completed"
     || liveInfo().lifecycle === "closed";
   if (!done && !force) return undefined;
@@ -3320,7 +3381,10 @@ function autoHostView() {
     regBtn.addEventListener("click", () => {
       regBtn.disabled = true;
       setRegistrationOpen(local.code, !regOpen)
-        .catch(err => toast(err?.message || "Не удалось изменить регистрацию", "error"));
+        .catch(err => {
+          regBtn.disabled = false;
+          toast(err?.message || "Не удалось изменить регистрацию", "error");
+        });
     });
     wrap.appendChild(h("section", { class: "panel" },
       h("div", { class: "panel-head" },
@@ -3356,7 +3420,10 @@ function autoHostView() {
       regOpen ? "Закрыть регистрацию" : "Открыть регистрацию");
     regBtn.addEventListener("click", () => {
       regBtn.disabled = true;
-      setRegistrationOpen(local.code, !regOpen).catch(err => toast(err?.message || "Ошибка", "error"));
+      setRegistrationOpen(local.code, !regOpen).catch(err => {
+        regBtn.disabled = false;
+        toast(err?.message || "Ошибка", "error");
+      });
     });
     wrap.appendChild(progressPanel(li, room));
     wrap.appendChild(h("section", { class: "panel" },
@@ -3823,8 +3890,14 @@ function autoObserverView() {
 // Запуск из панели подготовки: ключи теста → вопросы битвы → план → батч Firestore.
 async function startBattleFromPrep(room, settings, roster) {
   const liveTest = local.test;
-  const code = room.code || room.id;
   if (!liveTest) return toast("Тест не загружен.", "error");
+  if (battleLaunchBusy) {
+    toast("Битва уже запускается…", "info");
+    return;
+  }
+  battleLaunchBusy = true;
+  const code = room.code || room.id;
+  let launched = false;
   try {
     // Отдельный набор вопросов (ТЗ §4.1) — другой опубликованный тест; иначе вопросы Live-теста.
     const bankId = settings.battleTestId && settings.battleTestId !== liveTest.id ? settings.battleTestId : null;
@@ -3858,9 +3931,15 @@ async function startBattleFromPrep(room, settings, roster) {
     });
     if (errors) return toast(errors[0], "error");
     await launchBattle(code, plan);
+    launched = true;
     toast("Битва запущена.", "success");
   } catch (err) {
     toast(err?.message || "Не удалось запустить битву.", "error");
+  } finally {
+    // Успех: флаг остаётся до reset() — панель подготовки ещё может быть
+    // видна до снапшота mode=battle, повторный клик не должен перезапустить
+    // битву поверх идущей. Любая ошибка/ранний выход — флаг снимается.
+    if (!launched) battleLaunchBusy = false;
   }
 }
 
@@ -3962,7 +4041,7 @@ function buildBaseView() {
   if (state === CONN.ERROR) return connectionErrorPanel(local.errors.room || local.errors.own);
   if (local.removed) return removedPanel();
   const current = role();
-  if (!current || state === CONN.CONNECTING) return connectingPanel();
+  if (!current || state === CONN.CONNECTING) return connectingPanel(local.code || rawRoute.split("/")[0].toUpperCase() || "—");
   // Комната в режиме «Командная битва»: свои виды для ведущего, наблюдателя и участников.
   if (local.room?.mode === "battle") {
     if (current === "host") return battleView("host");

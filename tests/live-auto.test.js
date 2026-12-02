@@ -143,6 +143,19 @@ test("deriveConnectionState: in_progress / completed / closed", () => {
   assert.equal(deriveConnectionState({ ...base, room: room({ status: "closed" }), nowMs: T0 }), CONN.CLOSED);
 });
 
+test("deriveConnectionState: ошибка подписки после подтверждения → ERROR, а не устаревший статус", () => {
+  // Мёртвый listener (room/own) после успешной загрузки: SDK сам его не
+  // восстановит — нужен экран повтора (connectionErrorPanel), а не вид с
+  // lifecycle-состоянием поверх устаревших данных.
+  const base = { memberConfirmed: true, roomLoaded: true, room: room(), nowMs: T0 + 100 };
+  assert.equal(deriveConnectionState({ ...base, error: { code: "unavailable" } }), CONN.ERROR);
+  assert.equal(deriveConnectionState({ ...base, error: { code: "permission-denied" } }), CONN.ERROR);
+  // Ошибка снята (снапшот пришёл, clearError) — снова обычное состояние.
+  assert.equal(deriveConnectionState(base), CONN.IN_PROGRESS);
+  // Таймаут без ошибки после подтверждения по-прежнему не считается ошибкой.
+  assert.equal(deriveConnectionState({ ...base, timedOut: true }), CONN.IN_PROGRESS);
+});
+
 test("роли: roleOfPlayer читает role, затем observer", () => {
   assert.equal(roleOfPlayer({ role: "observer", observer: false }), "observer");
   assert.equal(roleOfPlayer({ role: "player", observer: true }), "player");

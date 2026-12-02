@@ -309,6 +309,26 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
         : h("p", { class: "form-hint bp-none" }, teamId === "reserve" ? "Резерв пуст." : "Пока пусто."));
   }
 
+  // Кнопка «Запустить битву»: пока onStart в работе, кнопка заблокирована —
+  // двойной клик не создаёт второй запуск битвы. После завершения кнопка
+  // возвращается в строй, только если панель ещё в DOM (после успешного
+  // запуска комната уходит в battle-режим и панель перерисовывается).
+  function startBattleButton() {
+    const btn = h("button", { type: "button", class: "btn primary" }, "Запустить битву");
+    btn.addEventListener("click", () => {
+      const { settings: s, errors } = normalizeSettings(form);
+      if (errors.length) return onToast(errors[0], "error");
+      if (!onStart) return;
+      btn.disabled = true;
+      Promise.resolve(onStart({ settings: { ...s, ...(bankId ? { battleTestId: bankId } : {}) }, roster }))
+        .catch(err => console.error("Запуск битвы:", err))
+        // isConnected === false — панель уже перерисована (битва запущена):
+        // кнопку не включаем. В тестах (fake-dom) свойства нет — считаем подключённой.
+        .finally(() => { if (btn.isConnected !== false) btn.disabled = false; });
+    });
+    return btn;
+  }
+
   function render() {
     // Любая перерисовка гасит незавершённый полёт: классы состояния снимаются,
     // оверлей убирается — конфликтующих анимаций не бывает.
@@ -344,12 +364,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
         group("Общий резерв", roster.reserve, "reserve"),
         h("p", { class: "muted bp-summary" },
           `Итог: ${TEAMS.a.title} — ${sizes.a} · ${TEAMS.b.title} — ${sizes.b} · резерв — ${sizes.reserve}`),
-        h("div", { class: "btn-row" },
-          h("button", { type: "button", class: "btn primary", onclick: () => {
-            const { settings: s, errors } = normalizeSettings(form);
-            if (errors.length) return onToast(errors[0], "error");
-            onStart && onStart({ settings: { ...s, ...(bankId ? { battleTestId: bankId } : {}) }, roster });
-          } }, "Запустить битву")))
+        h("div", { class: "btn-row" }, startBattleButton()))
       : h("div", { class: "battle-prep-empty bp-pool", role: "status" },
           h("div", { class: "bp-pool-head" },
             h("p", { class: "bp-empty-title" }, "Команды ещё не распределены"),

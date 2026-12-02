@@ -91,6 +91,41 @@ test("панель: без отдельного набора battleTestId не �
   assert.equal("battleTestId" in started.settings, false);
 });
 
+test("панель: двойной клик по «Запустить битву» запускает битву один раз", () => {
+  let calls = 0;
+  // Зависший промис: кнопка остаётся заблокированной, пока onStart не завершится.
+  const root = buildBattlePrep({
+    players, ranking,
+    onStart: () => { calls += 1; return new Promise(() => {}); }
+  });
+  btn(root, "Распределить команды").click();
+  const start = btn(root, "Запустить битву");
+  start.click();
+  start.click(); // кнопка уже disabled — обработчик не доходит (как в браузере)
+  assert.equal(calls, 1, "второй клик не создаёт второй запуск");
+  assert.equal(start.disabled, true, "кнопка заблокирована на время запуска");
+});
+
+test("панель: ошибка запуска не глотается и возвращает кнопку в строй", async () => {
+  const root = buildBattlePrep({
+    players, ranking,
+    onStart: () => Promise.reject(new Error("boom"))
+  });
+  btn(root, "Распределить команды").click();
+  const start = btn(root, "Запустить битву");
+  const logged = [];
+  const origError = console.error;
+  console.error = (...args) => logged.push(args.map(String).join(" "));
+  try {
+    start.click();
+    await new Promise((r) => setImmediate(r)); // даём отработать catch и finally
+  } finally {
+    console.error = origError;
+  }
+  assert.ok(logged.some((m) => m.includes("Запуск битвы")), "ошибка дошла до console.error, а не проглочена");
+  assert.equal(start.disabled, false, "после ошибки кнопка снова доступна для повтора");
+});
+
 test("панель: изменение веса Live пересчитывает Battle так, чтобы сумма была 100%", () => {
   // Вес Battle не имеет отдельного поля — он вычисляется из weightLive.
   // Если oninput переписывался (баг), weightBattle оставался 0.4 и при
