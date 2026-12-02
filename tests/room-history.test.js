@@ -282,8 +282,10 @@ test("старая комната без дуэлей/предмета даёт 
 
 // 11–12. Доступ преподавателя-владельца и администратора организации.
 test("правила: читают преподаватель-владелец и администратор организации", () => {
-  const section = rules.slice(rules.indexOf("match /roomHistory/"));
-  assert.match(section, /allow read: if isStaffOf\(resource\.data\.orgId\)/);
+  // Секция ограничена: проверяем именно roomHistory, а не совпадение ниже по файлу.
+  const section = rules.slice(rules.indexOf("match /roomHistory/"), rules.indexOf("match /lessonHistory/"));
+  // Ветка чтения СУЩЕСТВУЮЩЕГО документа: роль и организация не ослаблены.
+  assert.match(section, /isStaffOf\(resource\.data\.orgId\)\s*&&\s*\(isAdminOf\(resource\.data\.orgId\)/);
   assert.match(section, /isAdminOf\(resource\.data\.orgId\)/);
   assert.match(section, /resource\.data\.hostId == request\.auth\.uid/);
 });
@@ -324,11 +326,45 @@ test("правила и кейсы: студент не изменяет ист�
     "История: лишние поля снимка — отказ",
     "История: снимок неизменяем — даже ведущий не обновляет",
     "История: студент не изменяет отчёт",
-    "История: удаление запрещено даже администратору"
+    "История: удаление запрещено даже администратору",
+    "История: ведущий читает отсутствующий снимок (проверка перед записью)",
+    "История: администратор читает отсутствующий снимок",
+    "История: студент не читает отсутствующий снимок",
+    "История: гость не читает отсутствующий снимок",
+    "История: без авторизации отсутствующий снимок не читается",
+    "История: сотрудник другой организации читает отсутствующий снимок (только факт отсутствия)"
   ]) {
     assert.ok(rulesTest.includes(name), `кейс правил: ${name}`);
   }
   assert.ok(rulesTest.includes("...roomHistoryCases()"));
+});
+
+// 15. Чтение несуществующего снимка: ветка resource == null есть, но list
+// её не использует (request.method == "get") — список коллекции не открывается.
+test("правила: отсутствующий снимок комнаты читается только через get и только сотрудником", () => {
+  const section = rules.slice(rules.indexOf("match /roomHistory/"), rules.indexOf("match /lessonHistory/"));
+  assert.match(section, /resource == null/);
+  assert.match(section, /request\.method == "get"/);
+  assert.match(section, /isStaff\(\)/);
+  // Существующий снимок: роль и организация сохранены, чужой не читает.
+  assert.match(section, /isStaffOf\(resource\.data\.orgId\)/);
+  assert.match(section, /resource\.data\.hostId == request\.auth\.uid/);
+  // Удаление запрещено; обновление — только дописывание battle ведущим.
+  assert.match(section, /allow delete: if false;/);
+  assert.match(section, /affectedKeys\(\)\.hasOnly\(\["battle"\]\)/);
+});
+
+// 16. Предварительная проверка «уже есть?» — дедуп: сбой чтения не должен
+// блокировать запись снимка (результат всё равно решает сервер).
+test("предварительная проверка существования не блокирует запись снимка при сбое чтения", () => {
+  const saveBody = rooms.slice(rooms.indexOf("export async function saveRoomHistory"),
+    rooms.indexOf("export async function getRoomHistory"));
+  assert.match(saveBody, /try \{\s*const existing = await getDoc\(ref\);/);
+  assert.match(saveBody, /catch \(err\) \{\s*console\.warn\("История комнаты: проверка существования не выполнена:"/);
+  const checkIdx = saveBody.indexOf("const existing = await getDoc(ref)");
+  const writeIdx = saveBody.indexOf("await setDoc(ref,");
+  assert.ok(checkIdx !== -1 && writeIdx !== -1 && checkIdx < writeIdx,
+    "после неудачной проверки запись всё равно выполняется");
 });
 
 // Дополнительно: маршрутизация и точка входа в навигацию.

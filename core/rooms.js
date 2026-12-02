@@ -787,8 +787,18 @@ export async function saveRoomHistory(snapshot) {
   const code = normalizeRoomCode(snapshot?.code);
   if (!code) throw new Error("Некорректный код комнаты.");
   const ref = doc(db, "roomHistory", code);
-  const existing = await getDoc(ref);
-  if (existing.exists()) return { saved: false, reason: "exists" };
+  // Предварительная проверка существования — дедуп, а не источник истины:
+  // она не должна блокировать запись. Правила читают отсутствующий документ
+  // (resource == null), но если чтение всё равно упало (сеть, старые правила),
+  // результат решает сервер на setDoc ниже: либо снимок создаётся, либо
+  // запись отклоняется и обработка гонки ниже вернёт «exists».
+  // Молча считать «сохранено» при ошибке чтения нельзя.
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) return { saved: false, reason: "exists" };
+  } catch (err) {
+    console.warn("История комнаты: проверка существования не выполнена:", err?.code || err?.message || err);
+  }
   try {
     await setDoc(ref, {
       ...snapshot,

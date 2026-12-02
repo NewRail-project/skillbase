@@ -5869,6 +5869,38 @@ function lessonHistoryCases() {
             functionMocks: profileMocks("student1", "student")
         },
         {
+            // Гость Live-комнаты: профиля нет → isStaff() ложно → отказ и на
+            // существующем снимке (security-аудит: кейса не хватало).
+            name: "История занятий: гость не читает существующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guest1", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/lessonHistory/ABC123`,
+                method: "get"
+            },
+            resource: { data: lessonHistoryDoc() },
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guest1` }], result: { value: false } }
+            ]
+        },
+        {
+            // Ведущий ЧУЖОЙ организации с совпадающим hostId: первая часть
+            // условия (isStaffOf по orgId) не пропускает — orgId не подделать.
+            name: "История занятий: ведущий чужой организации с совпадающим hostId не читает снимок",
+            expectation: "DENY",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/lessonHistory/FOREIG1`, method: "get" },
+            resource: { data: lessonHistoryDoc({ code: "FOREIG1", key: "FOREIG1", orgId: "other-org", hostId: "teacher1" }) },
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            // Студент чужой организации: и своя организация, и роль не совпадают.
+            name: "История занятий: студент чужой организации не читает существующий снимок",
+            expectation: "DENY",
+            request: { auth: { uid: "student1" }, path: `${DB}/lessonHistory/ABC123`, method: "get" },
+            resource: { data: lessonHistoryDoc() },
+            functionMocks: profileMocks("student1", "student", "other-org")
+        },
+        {
             name: "История занятий: снимок неизменяем (update запрещён)",
             expectation: "DENY",
             request: { auth: { uid: "teacher1" }, path: `${DB}/lessonHistory/ABC123`, method: "update", requestResource: true },
@@ -5882,6 +5914,62 @@ function lessonHistoryCases() {
             request: { auth: { uid: "teacher1" }, path: `${DB}/lessonHistory/ABC123`, method: "delete" },
             resource: { data: lessonHistoryDoc() },
             functionMocks: profileMocks("teacher1", "teacher")
+        },
+        // ---------- отсутствующий документ (resource == null) ----------
+        // Клиент перед записью и при первом рендере страницы отчёта спрашивает
+        // «уже сохранено?». Без ветки resource == null getDoc на несуществующем
+        // документе падал с permission-denied (resource.data.orgId на null) —
+        // ни отчёт не открывался, ни история не сохранялась. Ветка ограничена
+        // только get и сотрудником: студент, гость и аноним не читают.
+        {
+            name: "История занятий: ведущий читает отсутствующий снимок (проверка перед записью)",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/lessonHistory/NOSNAP1`, method: "get" },
+            resource: null,
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            name: "История занятий: администратор читает отсутствующий снимок",
+            expectation: "ALLOW",
+            request: { auth: { uid: "admin1" }, path: `${DB}/lessonHistory/NOSNAP1`, method: "get" },
+            resource: null,
+            functionMocks: profileMocks("admin1", "admin")
+        },
+        {
+            name: "История занятий: студент не читает отсутствующий снимок",
+            expectation: "DENY",
+            request: { auth: { uid: "student1" }, path: `${DB}/lessonHistory/NOSNAP1`, method: "get" },
+            resource: null,
+            functionMocks: profileMocks("student1", "student")
+        },
+        {
+            name: "История занятий: гость не читает отсутствующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guest1", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/lessonHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guest1` }], result: { value: false } }
+            ]
+        },
+        {
+            name: "История занятий: без авторизации отсутствующий снимок не читается",
+            expectation: "DENY",
+            request: { auth: null, path: `${DB}/lessonHistory/NOSNAP1`, method: "get" },
+            resource: null
+        },
+        {
+            // Отсутствующий документ данных не содержит, поэтому ветка не
+            // привязана к организации: сотрудник другой организации узнаёт
+            // только факт отсутствия снимка с таким кодом.
+            name: "История занятий: сотрудник другой организации читает отсутствующий снимок (только факт отсутствия)",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/lessonHistory/NOSNAP1`, method: "get" },
+            resource: null,
+            functionMocks: profileMocks("teacher1", "teacher", "other-org")
         }
     ];
 }
@@ -5954,6 +6042,46 @@ function roomHistoryCases() {
             },
             resource: { data: historyDocData() },
             functionMocks: profileMocks("student1", "student")
+        },
+        {
+            // Гость Live-комнаты: профиля нет → isStaff() ложно → отказ и на
+            // существующем снимке (security-аудит: кейса не хватало).
+            name: "История: гость не читает существующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guest1", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/roomHistory/ABC123`,
+                method: "get"
+            },
+            resource: { data: historyDocData() },
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guest1` }], result: { value: false } }
+            ]
+        },
+        {
+            // Ведущий ЧУЖОЙ организации с совпадающим hostId: первая часть
+            // условия (isStaffOf по orgId) не пропускает — orgId не подделать.
+            name: "История: ведущий чужой организации с совпадающим hostId не читает снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "teacher1" },
+                path: `${DB}/roomHistory/FOREIG1`,
+                method: "get"
+            },
+            resource: { data: historyDocData({ code: "FOREIG1", key: "FOREIG1", orgId: "other-org", hostId: "teacher1" }) },
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            // Студент чужой организации: и своя организация, и роль не совпадают.
+            name: "История: студент чужой организации не читает существующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "student1" },
+                path: `${DB}/roomHistory/ABC123`,
+                method: "get"
+            },
+            resource: { data: historyDocData() },
+            functionMocks: profileMocks("student1", "student", "other-org")
         },
         // ---------- создание ----------
         {
@@ -6055,6 +6183,79 @@ function roomHistoryCases() {
             },
             resource: { data: historyDocData() },
             functionMocks: profileMocks("admin1", "admin")
+        },
+        // ---------- отсутствующий документ (resource == null) ----------
+        // Клиент перед записью снимка спрашивает «уже есть?». Без ветки
+        // resource == null getDoc на несуществующем документе падал с
+        // permission-denied (resource.data.orgId на null) — история
+        // Live-комнаты не сохранялась, отчёт занятия блокировался.
+        // Ветка ограничена только get и сотрудником: студент, гость и
+        // аноним отсутствующий снимок не читают.
+        {
+            name: "История: ведущий читает отсутствующий снимок (проверка перед записью)",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "teacher1" },
+                path: `${DB}/roomHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            name: "История: администратор читает отсутствующий снимок",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/roomHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: profileMocks("admin1", "admin")
+        },
+        {
+            name: "История: студент не читает отсутствующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "student1" },
+                path: `${DB}/roomHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: profileMocks("student1", "student")
+        },
+        {
+            name: "История: гость не читает отсутствующий снимок",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "guest1", token: { firebase: { sign_in_provider: "anonymous" } } },
+                path: `${DB}/roomHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: [
+                { function: "exists", args: [{ exactValue: `${DB}/users/guest1` }], result: { value: false } }
+            ]
+        },
+        {
+            name: "История: без авторизации отсутствующий снимок не читается",
+            expectation: "DENY",
+            request: { auth: null, path: `${DB}/roomHistory/NOSNAP1`, method: "get" },
+            resource: null
+        },
+        {
+            // Отсутствующий документ данных не содержит, поэтому ветка не
+            // привязана к организации: сотрудник другой организации узнаёт
+            // только факт отсутствия снимка с таким кодом.
+            name: "История: сотрудник другой организации читает отсутствующий снимок (только факт отсутствия)",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "teacher1" },
+                path: `${DB}/roomHistory/NOSNAP1`,
+                method: "get"
+            },
+            resource: null,
+            functionMocks: profileMocks("teacher1", "teacher", "other-org")
         }
     ];
 }

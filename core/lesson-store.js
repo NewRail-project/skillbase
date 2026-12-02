@@ -288,9 +288,22 @@ const histRef = (code) => doc(db, "lessonHistory", normalizeRoomCode(code));
 export async function saveLessonHistory({ code, report, finalCode = "" }) {
   requireOnline("Нет подключения к интернету. Занятие не сохранено в историю.");
   const roomCode = normalizeRoomCode(code);
+  // Некорректный код: doc(db, "lessonHistory", null) бросил бы сырую ошибку
+  // SDK. Кидаем внятное исключение — страница отчёта покажет его текстом.
+  if (!roomCode) throw new Error("Некорректный код занятия.");
   const uid = State?.user?.uid;
-  const existing = await getDoc(histRef(roomCode));
-  if (existing.exists()) return { saved: false, reason: "exists" };
+  // Предварительная проверка существования — дедуп, а не источник истины:
+  // она не должна блокировать запись. Правила читают отсутствующий документ
+  // (resource == null), но если чтение всё равно упало (сеть, старые правила),
+  // результат решает сервер на setDoc ниже: либо документ создаётся, либо
+  // запись отклоняется и обработка гонки ниже вернёт «exists».
+  // Молча считать «сохранено» при ошибке чтения нельзя.
+  try {
+    const existing = await getDoc(histRef(roomCode));
+    if (existing.exists()) return { saved: false, reason: "exists" };
+  } catch (err) {
+    console.warn("История занятия: проверка существования не выполнена:", err?.code || err?.message || err);
+  }
   // Организация и ведущий берутся из КОМНАТЫ, а не только из профиля того, кто
   // нажал «сохранить»: история принадлежит ведущему комнаты (правило lessonHistory
   // требует hostId == auth.uid и orgId == своя организация). Администратор или
@@ -389,13 +402,26 @@ export async function readLessonDecisions(code) {
 }
 
 export async function loadLessonHistory(code) {
-  const snap = await getDoc(histRef(code));
-  if (!snap.exists()) return null;
-  const data = snap.data();
-  if (data && data.report) {
-    data.report = decodeReport(data.report);
+  const roomCode = normalizeRoomCode(code);
+  // Некорректный код — читать нечего: документа с таким id не существует,
+  // null означает «не сохранено», а не «нет прав».
+  if (!roomCode) return null;
+  try {
+    const snap = await getDoc(histRef(roomCode));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data && data.report) {
+      data.report = decodeReport(data.report);
+    }
+    return data;
+  } catch (err) {
+    // getDoc на отсутствующий документ исключение НЕ бросает: он возвращает
+    // exists() === false. Здесь попадают только реальные ошибки — сети или
+    // прав: молча вернуть null нельзя, страница решила бы, что занятие не
+    // сохранено, и предложила бы сохранить уже сохранённый снимок заново.
+    console.error("История занятия не прочитана:", err?.code || err?.message || err);
+    throw err;
   }
-  return data;
 }
 
 export async function listLessonHistory() {

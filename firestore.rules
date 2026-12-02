@@ -1650,9 +1650,30 @@ function isGuest() {
     // Ключи правильных ответов в снимок не пишутся: белый список полей,
     // обновление и удаление запрещены — история неизменяема.
     match /roomHistory/{docId} {
-      allow read: if isStaffOf(resource.data.orgId)
-        && (isAdminOf(resource.data.orgId)
-          || resource.data.hostId == request.auth.uid);
+      // Отсутствующий документ читается как «нет» (resource == null):
+      // клиент перед записью снимка спрашивает «уже есть?» — без этой ветки
+      // getDoc на несуществующем документе падал с permission-denied
+      // (resource.data.orgId на null) и история никогда не сохранялась.
+      // Данных у отсутствующего документа нет, поэтому читать нечего;
+      // ветка ограничена только get (request.method == "get"), чтобы
+      // list-запрос по коллекции не открылся: поведение списка — как было.
+      // Привязать отсутствующий документ к организации невозможно (поля
+      // orgId у него нет), поэтому ветка ограничена сотрудником любой
+      // организации: раскрывается только факт отсутствия снимка по
+      // 6-символьному коду — шире конвенции tests/subjects там, где
+      // resource == null открыт любому вошедшему, эта ветка не становится.
+      // Существующий документ по-прежнему читает только сотрудник своей
+      // организации (администратор — все комнаты организации, преподаватель
+      // — только свои): проверка ролей и orgId не ослаблена.
+      allow read: if (
+          request.method == "get"
+          && isStaff()
+          && resource == null
+        ) || (
+          isStaffOf(resource.data.orgId)
+          && (isAdminOf(resource.data.orgId)
+            || resource.data.hostId == request.auth.uid)
+        );
 
       allow create: if isStaff()
         && request.resource.data.orgId == myOrg()
@@ -1682,9 +1703,24 @@ function isGuest() {
     // Читают админ организации и ведущий-автор; студенту и гостю недоступно.
     // Обновление и удаление запрещены: исторические результаты не меняются.
     match /lessonHistory/{docId} {
-      allow read: if isStaffOf(resource.data.orgId)
-        && (isAdminOf(resource.data.orgId)
-          || resource.data.hostId == request.auth.uid);
+      // Как в roomHistory: чтение несуществующего документа (проверка
+      // «сохранено ли занятие» перед записью и первым рендером страницы
+      // отчёта) не должно падать с permission-denied. Ограничение до get
+      // и до сотрудника сохраняет deny-by-default: студент, гость и
+      // анонимный пользователь отсутствующий документ не читают, а
+      // существующий снимок по-прежнему доступен только администратору
+      // организации и ведущему-автору. Привязать отсутствующий документ к
+      // организации невозможно (поля orgId у него нет) — раскрывается только
+      // факт отсутствия снимка по 6-символьному коду.
+      allow read: if (
+          request.method == "get"
+          && isStaff()
+          && resource == null
+        ) || (
+          isStaffOf(resource.data.orgId)
+          && (isAdminOf(resource.data.orgId)
+            || resource.data.hostId == request.auth.uid)
+        );
 
       allow create: if isStaff()
         && request.resource.data.orgId == myOrg()

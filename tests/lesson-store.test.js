@@ -546,6 +546,74 @@ test("saveLessonHistory: обработка гонки", async () => {
   }
 });
 
+// ---------- устойчивость к сбоям предварительного чтения истории ----------
+// Правила читают отсутствующий документ (resource == null), но клиент не
+// должен зависеть от этого: проверка «уже сохранено?» — дедуп, а не источник
+// истины. Реальная ошибка (сеть, права) при этом НЕ превращается в «сохранено».
+
+test("saveLessonHistory: сбой проверки существования не блокирует запись", async () => {
+  const originalGetDoc = globalThis.__FB.getDoc;
+  globalThis.__FB.getDoc = async (ref) => {
+    if (ref.path === `lessonHistory/${R}`) {
+      const err = new Error("Permission Denied");
+      err.code = "permission-denied";
+      throw err;
+    }
+    return originalGetDoc(ref);
+  };
+  try {
+    const res = await lesson.saveLessonHistory({ code: R, report: { lesson: { topic: "После сбоя чтения" } } });
+    assert.equal(res.saved, true, "запись идёт: результат всё равно решает сервер");
+    assert.equal(store.get(`lessonHistory/${R}`).report.lesson.topic, "После сбоя чтения");
+  } finally {
+    globalThis.__FB.getDoc = originalGetDoc;
+  }
+});
+
+test("loadLessonHistory: реальная ошибка чтения не превращается в «не сохранено»", async () => {
+  const originalGetDoc = globalThis.__FB.getDoc;
+  globalThis.__FB.getDoc = async (ref) => {
+    if (ref.path === `lessonHistory/${R}`) {
+      const err = new Error("Нет связи");
+      err.code = "unavailable";
+      throw err;
+    }
+    return originalGetDoc(ref);
+  };
+  try {
+    await assert.rejects(
+      () => lesson.loadLessonHistory(R),
+      (err) => err.code === "unavailable",
+      "ошибка пробрасывается: страница не должна решить, что занятие не сохранено"
+    );
+  } finally {
+    globalThis.__FB.getDoc = originalGetDoc;
+  }
+});
+
+test("история: некорректный код не роняет сырым SDK-исключением", async () => {
+  assert.equal(await lesson.loadLessonHistory(""), null, "читать нечего — это не «нет прав»");
+  assert.equal(await lesson.loadLessonHistory("??"), null);
+  await assert.rejects(
+    () => lesson.saveLessonHistory({ code: "??", report: { lesson: {} } }),
+    /Некорректный код занятия/
+  );
+});
+
+// ---------- правила: отсутствующий документ ----------
+test("правила: снимок занятия читается при отсутствии только через get и только сотрудником", () => {
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const section = rules.slice(rules.indexOf("match /lessonHistory/"), rules.indexOf("match /journalEntries/"));
+  // Ветка отсутствующего документа — и она ограничена: list её не использует.
+  assert.match(section, /resource == null/);
+  assert.match(section, /request\.method == "get"/);
+  assert.match(section, /isStaff\(\)/);
+  // Существующий снимок: организация и роль сохранены, студент не читает.
+  assert.match(section, /isStaffOf\(resource\.data\.orgId\)/);
+  assert.match(section, /resource\.data\.hostId == request\.auth\.uid/);
+  assert.match(section, /allow update, delete: if false;/);
+});
+
 // ---------- доступность сценариев между пользователями ----------
 
 test("сценарии общие для организации: другой преподаватель видит сценарий коллеги", async () => {
