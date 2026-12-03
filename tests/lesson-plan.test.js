@@ -158,6 +158,10 @@ test("переходы: после таблицы практики сценар�
   assert.equal(canAdvance(run, plan, {}).ok, false);
   // комната создана, тест не пройден — завершать нельзя
   assert.equal(canAdvance(run, plan, { reinforcementRoomCode: "ABC123" }).ok, false);
+  // новая схема: запуск в той же комнате, но тест ещё не завершён.
+  assert.equal(canAdvance(run, plan, { reinforcementStarted: true }).ok, false, "reinforcementStarted — тест идёт");
+  assert.equal(canAdvance(run, plan, { reinforcementStarted: true, reinforcementCompleted: false }).ok, false);
+  assert.equal(canAdvance(run, plan, { reinforcementStarted: true, reinforcementCompleted: true }).ok, true, "после reinforcementCompleted — вперёд");
   // тест пройден — можно
   assert.equal(canAdvance(run, plan, { reinforcementRoomCode: "ABC123", reinforcementCompleted: true }).ok, true);
   run = advance(run, plan, { reinforcementRoomCode: "ABC123", reinforcementCompleted: true }, 1);

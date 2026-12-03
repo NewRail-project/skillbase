@@ -218,15 +218,83 @@ async function materializeReinforcementTest({ plan, lessonId, entry }) {
   return { ...publicTest, id: testId, status: "published" };
 }
 
-// Новая публичная функция: создаёт комнату закрепления
+// Закрепление проходит в ТОЙ ЖЕ комнате занятия (входной): тест
+// материализуется как обычный опубликованный тест tests/reinforce__{lessonId}
+// и вешается на документ комнаты, Live-состояние сбрасывается. Новая комната
+// не создаётся: roomHistory входного теста уже создан и неизменяем, а
+// раскрытия вопросов rules-ом переписать нельзя — поэтому новая попытка
+// пишет раскрытия под новым id с префиксом revealNs.
 export async function startReinforcementRoom({ entryCode, plan, lessonId, profile }) {
+  requireOnline("Нет подключения к интернету. Закрепление не запущено.");
   const p = normalizePlan(plan);
   if (p.stages.reinforcement !== true) throw fail("В сценарии не включён этап «Закрепление материала».", "validation");
   const entry = normalizeRoomCode(entryCode);
+  if (!entry) throw fail("Некорректный код комнаты.");
+  const current = await readLessonRun(entry);
+  if (!current) throw fail("Это не комната занятия.");
+  // Старый поток с отдельной комнатой закрепления не трогаем.
+  if (current.reinforcementRoomCode || current.reinforcementStarted) return entry;
+  // Результаты входного теста должны успеть дойти в roomHistory, иначе
+  // повторный запуск закрепления в этой же комнате затер бы историю.
+  if (current.done?.entry_test && !current.skipped?.entry_test) {
+    const hist = await getRoomHistory(entry).catch(() => null);
+    if (!hist) throw fail("Результаты входного теста ещё не сохранены: подождите немного и повторите (нужен интернет).", "history");
+  }
   const test = await materializeReinforcementTest({ plan: p, lessonId, entry });
-  return attachStageRoom(entryCode, "reinforcementRoomCode", {
-    test, profile,
-    lesson: { kind: "reinforcement", parentCode: entry, topic: p.topic || "" }
+  // Очистка прошлой попытки идемпотентна и идёт ДО записи в комнату,
+  // чтобы сбой после этого не оставил старые ответы в новом тесте.
+  // Ответы удаляет хост (правила: players/{pid}/answers — update, delete
+  // только isRoomHost); scores правилами удалить нельзя — обнуляем.
+  const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
+  for (const player of playersSnap.docs) {
+    const ansSnap = await getDocs(query(collection(db, "rooms", entry, "players", player.id, "answers")));
+    for (const ans of ansSnap.docs) {
+      await deleteDoc(doc(db, "rooms", entry, "players", player.id, "answers", ans.id));
+    }
+  }
+  const scoresSnap = await getDocs(query(collection(db, "rooms", entry, "scores")));
+  for (const s of scoresSnap.docs) {
+    await updateDoc(doc(db, "rooms", entry, "scores", s.id), {
+      uid: s.id, name: s.data()?.name || "", score: 0, max: 0,
+      correctCount: 0, streak: 0, bestStreak: 0, trail: "", updatedAt: serverTimestamp()
+    });
+  }
+  const ref = roomRef(entry);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw fail("Комната не найдена.");
+    const run = snap.data().lesson;
+    if (!run) throw fail("Это не комната занятия.");
+    if (run.reinforcementStarted || run.reinforcementRoomCode) return entry; // кто-то успел
+    tx.update(ref, {
+      test, testId: test.id, testTitle: test.title || "", questionCount: test.questions.length,
+      // Сброс Live: новая попытка стартует с чистого листа.
+      liveState: "waiting", phase: "idle", currentQuestion: -1, currentQuestionId: "",
+      qStartedAt: null, qStarts: {}, autoStartedAt: null, autoEndedAt: null,
+      // Префикс id документов раскрытий (rules: для reveals только create).
+      revealNs: "r" + Date.now().toString(36),
+      lesson: { ...run, reinforcementStarted: Date.now() },
+      updatedAt: serverTimestamp()
+    });
+    return entry;
+  });
+}
+
+// Снимок результата этапа закрепления — отдельно от roomHistory входного
+// теста (тот документ уже создан и неизменяем). Идемпотентно: повторное
+// сохранение — no-op.
+export async function saveReinforcementResult(code, snapshot) {
+  const entry = normalizeRoomCode(code);
+  if (!entry) throw fail("Некорректный код комнаты.");
+  const ref = roomRef(entry);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists() || !snap.data()?.lesson) throw fail("Это не комната занятия.");
+    const run = snap.data().lesson;
+    if (!run.reinforcementStarted) return { saved: false, reason: "not-started" };
+    if (run.reinforcementResult) return { saved: false, reason: "exists" };
+    tx.update(ref, { lesson: { ...run, reinforcementResult: snapshot }, updatedAt: serverTimestamp() });
+    return { saved: true };
   });
 }
 

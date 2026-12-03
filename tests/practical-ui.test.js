@@ -298,3 +298,17 @@ test("ведущий: видит прогресс заполнения и чер
   });
   assert.match(text(findAll(view.el, e => e.className === "pr-draft")[0]), /Посмотреть отправленную таблицу/);
 });
+
+test("занятие (hostEntry): капитан и участник не получают полей ввода", () => {
+  const captain = buildPracticalPlayer({
+    api: { saveDraft: async () => {}, submit: async () => {} },
+    getMe: () => ({ team: "a", isCaptain: true }), hostEntry: true
+  });
+  captain.update({ task: taskDoc("open"), submission: null });
+  assert.equal(inputs(captain.el).length, 0, "капитан не редактирует: вводит ведущий");
+  assert.match(text(captain.el), /ведущий/);
+  const viewer = buildPracticalPlayer({ api: {}, getMe: () => ({ team: "a", isCaptain: false }), hostEntry: true });
+  viewer.update({ task: taskDoc("open"), submission: { status: "draft", cells: { r0c1: "4" } } });
+  assert.equal(inputs(viewer.el).length, 0, "участник тоже без полей");
+  assert.match(text(viewer.el), /ведущий/);
+});

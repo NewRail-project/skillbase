@@ -163,3 +163,24 @@ test("закрепление: ведущий создаёт комнату, за
   assert.match(text(findOne(p, e => e.className === "lb-hint")), /короткий тест после практики/);
   assert.equal(link(p, "go-reinforcement").href, "#join/REINF123", "у участника есть кнопка перехода");
 });
+
+test("закрепление: ведущий видит подсказку и кнопку до старта, после — без кнопки", () => {
+  const before = buildLessonBar({ run: at("reinforcement"), isHost: true, ctx: {}, entryCode: "X" });
+  assert.ok(btn(before, "reinforcement-room"), "есть кнопка создания комнаты закрепления");
+  assert.equal(btn(before, "advance").disabled, true, "перейти дальше нельзя без комнаты и прохождения");
+  assert.ok(findOne(before, e => e.className === "lb-reason"), "есть объяснение причины задержки");
+
+  const after = buildLessonBar({ run: { ...at("reinforcement"), reinforcementStarted: 123 }, isHost: true, ctx: {}, entryCode: "X" });
+  assert.equal(btn(after, "reinforcement-room"), null, "кнопка создания исчезла");
+  assert.ok(findOne(after, e => e.className === "lb-hint"), "есть подсказка");
+  assert.match(text(findOne(after, e => e.className === "lb-hint")), /в этой комнате/);
+
+  const participant = buildLessonBar({ run: { ...at("reinforcement"), reinforcementStarted: 123 }, isHost: false, ctx: {}, entryCode: "X" });
+  assert.ok(findOne(participant, e => e.className === "lb-hint"), "есть подсказка для участника");
+  assert.match(text(findOne(participant, e => e.className === "lb-hint")), /прямо в этой комнате/);
+});
+
+test("закрепление: старый поток с roomCode", () => {
+  const withRoomCode = buildLessonBar({ run: { ...at("reinforcement"), reinforcementRoomCode: "REINF123" }, isHost: false, ctx: {}, entryCode: "X" });
+  assert.equal(link(withRoomCode, "go-reinforcement").href, "#join/REINF123", "у участника есть кнопка перехода");
+});

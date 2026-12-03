@@ -76,17 +76,18 @@ test("проверять можно, когда у каждой команды �
 
 // ---------- интерфейс ----------
 
-test("до подготовки: две кнопки; «для ввода на доске» — только если интерфейс умеет сохранять ввод", () => {
+test("до подготовки: одна кнопка подготовки; отдельной кнопки капитанского режима нет", () => {
   const withEntry = rig();
-  assert.ok(btn(withEntry.view.el, "setup") && btn(withEntry.view.el, "setup-host"));
+  assert.ok(btn(withEntry.view.el, "setup"), "кнопка подготовки есть");
+  assert.equal(btn(withEntry.view.el, "setup-host"), null, "капитанский режим не предлагается");
   const legacy = rig({ withEntry: false });
   assert.ok(btn(legacy.view.el, "setup"));
   assert.equal(btn(legacy.view.el, "setup-host"), null, "в старой комнате режима нет");
 });
 
-test("подготовка для ввода на доске: задания закрыты для команд, режим сохранён", async () => {
+test("подготовка автоматически включает ENTRY_MODE.HOST: задания закрыты, режим сохранён", async () => {
   const { view, calls } = rig();
-  btn(view.el, "setup-host").click();
+  btn(view.el, "setup").click();
   await tick();
   assert.equal(calls.setup, 1);
   assert.deepEqual(calls.status, [["a", "closed"], ["b", "closed"]], "команды сами писать не могут");
@@ -209,4 +210,22 @@ test("отчёт: таблица показывает новые колонки 
   const t = text(view.el || view);
   for (const col of ["Участие", "Вклад", "Командная работа", "Рекомендуемая оценка за занятие"]) assert.ok(t.includes(col), `нет колонки «${col}»`);
   assert.match(t, /50%/);
+});
+
+// ---------- новые тесты ----------
+
+test("перезагрузка: введённые значения восстанавливаются из документа entry", async () => {
+  const { view } = rig({ saved: { mode: "host", a: { r0c1: "4" }, b: { r0c1: "7" } } });
+  await tick();
+  view.update({ tasks: tasksAt("closed"), submissions: {} });
+  assert.deepEqual(inputsOf(view.el).map((i) => i.value), ["4", "", "7", ""], "значения обеих команд на своих местах");
+});
+
+test("режим ввода: подготовка не открывает задания капитанам (нет toggle «Открыть задания»)", async () => {
+  const { view, calls } = rig({ saved: { mode: "host", a: {}, b: {} } });
+  await tick();
+  view.update({ tasks: tasksAt("closed"), submissions: {} });
+  assert.equal(btn(view.el, "toggle"), null, "кнопки открытия для капитанов нет");
+  assert.ok(btn(view.el, "check"), "вместо неё — «Проверить»");
+  assert.equal(calls.status.length, 0, "setStatus не вызывался — задания не переключались");
 });

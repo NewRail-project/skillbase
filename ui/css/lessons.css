@@ -142,7 +142,7 @@
 .pr-side[data-team="b"], .pr-sides .pr-review-team[data-team="b"] { border-top: 4px solid var(--accent-2); }
 .pr-side h3 { margin: 0; }
 .pr-sides .pr-table { min-width: 0; }
-.pr-sides .pr-input { width: 100%; min-width: 0; font-size: 1.1em; padding: var(--space-2); }
+.pr-sides .pr-input { width: 100%; min-width: 0; font-size: max(16px, 1.1em); padding: var(--space-2); }
 .pr-board .pr-table-wrap { border: 0; }
 /* Планшет и телефон: таблицы друг под другом, без горизонтальной прокрутки страницы. */
 @media (max-width: 899px) { .pr-sides { grid-template-columns: minmax(0, 1fr); } }

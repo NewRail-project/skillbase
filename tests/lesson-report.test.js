@@ -205,3 +205,47 @@ test("практика для отчёта: берётся зафиксиров�
   assert.equal(practicalForReport({ snapshot, confirmed: { evaluations: {}, comparison: { ready: false } } }), null);
   assert.deepEqual(cleanDecisions({ u1: { grade: 5, reason: "x" }, u2: { grade: 1 }, u3: null, u4: { grade: "3" } }), { u1: { grade: 5, reason: "x" } });
 });
+
+test("закрепление в отчёте: кейс A, B, C", () => {
+  const planWithReinf = normalizePlan({
+    topic: "Датчики", materialId: "m", entryTestId: "e", finalTestId: "f",
+    stages: { entry_test: true, reinforcement: true, final_test: true }
+  });
+  let run = newRun(planWithReinf, { id: "R2" });
+  run = advance(run, planWithReinf, { entryCompleted: true }, 1);
+
+  // Кейс A: buildLessonReport с reinforcement
+  const reportA = buildLessonReport({
+    plan: planWithReinf, run: { ...run, done: { reinforcement: true } },
+    entry: { studentsDetail: [det("u1", "Анна", 4)] },
+    reinforcement: { studentsDetail: [det("u1", "Анна", 8, 10, "graded")] }
+  });
+  const pA = reportA.people.find(p => p.uid === "u1");
+  assert.equal(pA.reinforcement.available, true);
+  assert.equal(pA.reinforcement.correct, 8);
+  assert.equal(reportA.summary.reinforcement.available, true);
+  assert.equal(reportA.summary.reinforcement.participants, 1);
+  assert.equal(pA.stages.reinforcement, "done");
+  assert.equal(pA.entry.correct, 4, "результат входного теста не подменён закреплением");
+
+  // Кейс B: выравнивание по ФИО в закреплении
+  const reportB = buildLessonReport({
+    plan: planWithReinf, run: { ...run, done: { reinforcement: true } },
+    entry: { studentsDetail: [det("u1", "Анна", 4)] },
+    reinforcement: { studentsDetail: [det("other_uid_999", "Анна", 9, 10, "graded")] }
+  });
+  const pB = reportB.people.find(p => p.uid === "u1");
+  assert.equal(pB.reinforcement.available, true);
+  assert.equal(pB.reinforcement.correct, 9, "результат сопоставился по имени Анна на правильного ученика");
+
+  // Кейс C: старый снимок без reinforcement
+  const reportC = buildLessonReport({
+    plan: planWithReinf, run,
+    entry: { studentsDetail: [det("u1", "Анна", 4)] },
+    reinforcement: null
+  });
+  assert.equal(reportC.summary.reinforcement.available, false);
+  assert.ok(reportC.notes.some(n => /Закрепление не проведено/.test(n)));
+  assert.equal(reportC.people.find(p => p.uid === "u1").reinforcement.available, false);
+  assert.equal(reportC.people.find(p => p.uid === "u1").entry.correct, 4, "входной тест сохранён и без закрепления");
+});

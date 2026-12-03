@@ -45,10 +45,13 @@ export function buildLessonBar({ run, isHost = false, ctx = {}, handlers = {}, m
       skip.addEventListener("click", () => handlers.skip && handlers.skip(run.stage));
       actions.push(next, skip);
     }
-    if (run.stage === "reinforcement" && !run.reinforcementRoomCode) {
-      const mk = h("button", { type: "button", class: "btn", "data-action": "reinforcement-room", disabled: busy }, "Создать комнату закрепления");
+    if (run.stage === "reinforcement" && !run.reinforcementRoomCode && !run.reinforcementStarted) {
+      const mk = h("button", { type: "button", class: "btn", "data-action": "reinforcement-room", disabled: busy }, "Запустить закрепление");
       mk.addEventListener("click", () => handlers.startReinforcement && handlers.startReinforcement());
       actions.unshift(mk);
+    }
+    if (run.stage === "reinforcement" && run.reinforcementStarted && !run.reinforcementRoomCode) {
+      parts.push(h("p", { class: "lb-hint", role: "status" }, "Закрепление идёт в этой комнате: тест открывается ниже. Завершите его и переходите дальше."));
     }
     if (run.stage === "final_test" && !finalRoom) {
       const mk = h("button", { type: "button", class: "btn", "data-action": "final-room", disabled: busy }, "Создать комнату итогового теста");
@@ -65,7 +68,11 @@ export function buildLessonBar({ run, isHost = false, ctx = {}, handlers = {}, m
       if (run.skipped?.[stage]) parts.push(h("p", { class: "lb-skip-note" }, `${STAGE_LABEL[stage]} пропущен: ${run.skipReasons[stage]}`));
     }
   } else {
-    parts.push(h("p", { class: "lb-hint", role: "status" }, PARTICIPANT_HINT[run.stage] || ""));
+    const isReinforcementActive = run.stage === "reinforcement" && run.reinforcementStarted && !run.reinforcementRoomCode;
+    const participantText = isReinforcementActive
+      ? "Идёт тест закрепления прямо в этой комнате."
+      : PARTICIPANT_HINT[run.stage] || "";
+    parts.push(h("p", { class: "lb-hint", role: "status" }, participantText));
     if (materialHref && (run.stage === "material" || run.stage === "entry_test")) {
       parts.push(h("div", { class: "btn-row" },
         h("a", { class: "btn secondary", href: materialHref, "data-action": "material" }, "Открыть материал"),

@@ -184,29 +184,32 @@ export function alignByName(anchor, other) {
 //   availableQuestions, participatedQuestions, accuracyPercent, participationPercent, battleGrade }.
 export function buildLessonReport({
   plan, run, hostName = "", dateMs = null, entry = null, final = null,
-  battle = null, practical = null, decisions = {}
+  battle = null, practical = null, reinforcement = null, decisions = {}
 } = {}) {
   const entryDetail = new Map((entry?.studentsDetail || []).map(d => [d.uid, d]));
   const finalRaw = new Map((final?.studentsDetail || []).map(d => [d.uid, d]));
   const battleRaw = new Map((battle?.players || []).map(p => [p.uid, p]));
-  // Якорь — входной тест; итоговый тест и Battle подтягиваются к нему по ФИО,
-  // если у участника в другой комнате другой uid (однозначные совпадения).
+  const reinfRaw = new Map((reinforcement?.studentsDetail || []).map(d => [d.uid, d]));
+  // Якорь — входной тест (+ итоговый): выравнивание по uid, однозначное по ФИО.
   const finalAligned = alignByName(entryDetail, finalRaw);
   const finalDetail = finalAligned.map;
-  const battleAligned = alignByName(new Map([...entryDetail, ...finalDetail]), battleRaw);
+  const reinfAligned = alignByName(new Map([...entryDetail, ...finalDetail]), reinfRaw);
+  const reinfDetail = reinfAligned.map;
+  const battleAligned = alignByName(new Map([...entryDetail, ...finalDetail, ...reinfDetail]), battleRaw);
   const battlePlayers = battleAligned.map;
-  const matchedByName = finalAligned.matched.length + battleAligned.matched.length;
+  const matchedByName = finalAligned.matched.length + reinfAligned.matched.length + battleAligned.matched.length;
   const practicalInfo = practicalSummary(practical);
 
-  const uids = new Set([...entryDetail.keys(), ...finalDetail.keys(), ...battlePlayers.keys()]);
+  const uids = new Set([...entryDetail.keys(), ...finalDetail.keys(), ...reinfDetail.keys(), ...battlePlayers.keys()]);
   const stagePlanned = (s) => plan?.stages?.[s] === true;
   const stageDone = (s) => Boolean(run?.done?.[s]);
 
   const people = [...uids].map(uid => {
     const e = testResult(entryDetail.get(uid));
     const f = testResult(finalDetail.get(uid));
+    const r = testResult(reinfDetail.get(uid));
     const bp = battlePlayers.get(uid) || null;
-    const name = entryDetail.get(uid)?.name || finalDetail.get(uid)?.name || bp?.name || "Участник";
+    const name = entryDetail.get(uid)?.name || finalDetail.get(uid)?.name || reinfDetail.get(uid)?.name || bp?.name || "Участник";
 
     const battlePart = bp && bp.battleGrade !== null && bp.battleGrade !== undefined
       ? {
@@ -261,7 +264,7 @@ export function buildLessonReport({
 
     return {
       uid, name,
-      entry: e, final: f,
+      entry: e, final: f, reinforcement: r,
       dynamics: dynamicsOf(e, f),
       battle: battlePart, practical: practicalPart,
       metrics,
@@ -269,7 +272,8 @@ export function buildLessonReport({
         entry_test: status(stagePlanned("entry_test"), stageDone("entry_test"), e.available),
         battle: status(stagePlanned("battle"), stageDone("battle"), battlePart.available),
         practical: status(stagePlanned("practical"), stageDone("practical"), practicalPart.available),
-        final_test: status(stagePlanned("final_test"), stageDone("final_test"), f.available)
+        final_test: status(stagePlanned("final_test"), stageDone("final_test"), f.available),
+        reinforcement: status(stagePlanned("reinforcement"), stageDone("reinforcement"), r.available)
       },
       recommended: rec,
       readiness: readinessOf(e, f),
@@ -279,12 +283,14 @@ export function buildLessonReport({
 
   const entryPercents = people.filter(p => p.entry.available).map(p => p.entry.percent);
   const finalPercents = people.filter(p => p.final.available).map(p => p.final.percent);
+  const reinfPercents = people.filter(p => p.reinforcement.available).map(p => p.reinforcement.percent);
   const deltas = people.filter(p => p.dynamics.available).map(p => p.dynamics.delta);
 
   const notes = [];
   if (!battle) notes.push("Battle не проводилась или её итоги не сохранены: этот компонент не учитывается.");
   if (!practicalInfo) notes.push("Практика не проводилась или результат не подтверждён: этот компонент не учитывается.");
   if (stagePlanned("final_test") && !final) notes.push("Итоговый тест не проведён или его история не сохранена: динамика недоступна.");
+  if (stagePlanned("reinforcement") && !reinforcement) notes.push("Закрепление не проведено или его результаты не сохранены: этот компонент не учитывается.");
   if (matchedByName) notes.push(`Результаты ${matchedByName} участ. соединены по ФИО: в другой комнате у них другой идентификатор (например, вход гостем с другого устройства). Проверьте их строки.`);
   notes.push("Время прохождения тестов в снимке Live не сохраняется, поэтому в отчёте его нет.");
   notes.push(PRACTICAL_CONTRIBUTION_NOTE);
@@ -303,6 +309,7 @@ export function buildLessonReport({
     summary: {
       entry: { available: entryPercents.length > 0, participants: entryPercents.length, averagePercent: avg(entryPercents) },
       final: { available: finalPercents.length > 0, participants: finalPercents.length, averagePercent: avg(finalPercents) },
+      reinforcement: { available: reinfPercents.length > 0, participants: reinfPercents.length, averagePercent: avg(reinfPercents) },
       dynamics: {
         available: deltas.length > 0, averageDelta: avg(deltas),
         improved: deltas.filter(d => d >= DYNAMICS_STEP).length,

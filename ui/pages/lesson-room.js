@@ -59,9 +59,10 @@ function createHostPanel({ code, getRoom, getPlayers }) {
     entryCompleted: getRoom()?.liveState === "completed",
     battleFinished: facts.battleFinished,
     practicalConfirmed: facts.practicalA && facts.practicalB,
-    reinforcementCompleted: facts.reinforcementCompleted,
+    reinforcementCompleted: facts.reinforcementCompleted || (Boolean(run()?.reinforcementStarted) && !run()?.reinforcementRoomCode && getRoom()?.liveState === "completed"),
     reinforcementRoomCode: run()?.reinforcementRoomCode || "",
-    finalCompleted: facts.finalCompleted
+    finalCompleted: facts.finalCompleted,
+    reinforcementStarted: Boolean(run()?.reinforcementStarted)
   });
 
   function paint() {
@@ -204,7 +205,7 @@ function createPracticalMount(kind, { code, getRoom, getMe }) {
       saveDraft: (cells) => saveDraft(code, team, latestTask, cells),
       submit: (cells) => submitTable(code, team, latestTask, cells)
     };
-    view = buildPracticalPlayer({ api, getMe });
+    view = buildPracticalPlayer({ api, getMe, hostEntry: true });
     const push = () => { latestTask = tasks[team] || null; view.update({ task: latestTask, submission: subs[team] || null }); };
     const resubscribe = () => {
       const next = getMe()?.team;

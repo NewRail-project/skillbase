@@ -214,7 +214,9 @@ const GUARDS = {
     ? { ok: true }
     : { ok: false, reason: ctx.reinforcementRoomCode
       ? "Тест закрепления ещё не завершён участниками."
-      : "Создайте комнату закрепления: участники проходят его как обычный тест." },
+      : ctx.reinforcementStarted
+        ? "Тест закрепления ещё не завершён."
+        : "Запустите закрепление: тест пройдёт в этой комнате." },
   final_test: (ctx) => ctx.finalCompleted ? { ok: true } : { ok: false, reason: "Итоговый тест ещё не завершён." },
   report: () => ({ ok: false, reason: "Занятие уже на последнем этапе." })
 };

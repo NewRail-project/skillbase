@@ -237,12 +237,18 @@ export async function finishAutoTest(code, { early = false } = {}) {
 // Ведущий закрывает вопрос автономного теста: раскрывает правильный
 // ответ (reveals/{позиция}). Идемпотентно: существующий reveal не
 // переписывается (правила запрещают update), повторный вызов — no-op.
-export async function revealAutoQuestion({ code, position, keysByPos }) {
+// revealNs — префикс id документа раскрытия: правила разрешают для
+// reveals/{qid} только create, поэтому раскрытия прошлой попытки комнаты
+// неизменяемы, а новая попытка пишет под новым id ({ns}_{позиция}).
+// Поле qid в документе остаётся плоским номером позиции — на него
+// смотрят читатели.
+export async function revealAutoQuestion({ code, position, keysByPos, revealNs = null }) {
   requireOnline("Нет подключения к интернету. Вопрос не закрыт.");
   const roomCode = normalizeRoomCode(code);
   if (!roomCode) throw new Error("Некорректный код комнаты.");
   const qid = String(position);
-  const ref = doc(db, "rooms", roomCode, "reveals", qid);
+  const revealId = revealNs ? `${revealNs}_${position}` : qid;
+  const ref = doc(db, "rooms", roomCode, "reveals", revealId);
   const existing = await getDoc(ref);
   if (existing.exists()) return false;
   const key = keysByPos?.[qid] || null;
@@ -447,7 +453,10 @@ export function questionDurationSec(test, settings) {
 // Ведущий закрывает вопрос: пишет reveal (правильный ответ виден всем)
 // и пересчитывает scores по ответам на уже закрытые вопросы. speed:
 // { qDurationSec, qStarts: {qid: ms} } — бонус за скорость и серия.
-export async function closeQuestion({ code, index, keys, test, players, speed = null }) {
+// revealNs — префикс id документа раскрытия (те же правила create-only,
+// что в revealAutoQuestion): без него id остаётся номером позиции.
+// Поле qid в документе — плоский номер позиции, читатели не меняются.
+export async function closeQuestion({ code, index, keys, test, players, speed = null, revealNs = null }) {
   requireOnline("Нет подключения к интернету. Вопрос не закрыт.");
   const roomCode = normalizeRoomCode(code);
   if (!roomCode) throw new Error("Некорректный код комнаты.");
@@ -460,9 +469,10 @@ export async function closeQuestion({ code, index, keys, test, players, speed = 
   const sourceKeys = keys?.items ?? keys;
   const normalized = normalizeKeys(sourceKeys);
   const key = normalized[String(targetIndex)] || null;
+  const revealId = revealNs ? `${revealNs}_${targetIndex}` : String(targetIndex);
 
   await setDoc(
-    doc(db, "rooms", roomCode, "reveals", String(targetIndex)),
+    doc(db, "rooms", roomCode, "reveals", revealId),
     {
       qid: String(targetIndex),
       revealedAt: serverTimestamp(),

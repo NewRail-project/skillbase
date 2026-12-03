@@ -50,11 +50,14 @@ async function render(page, code) {
   // Отчёт строится по снимку настроек в самом ходе занятия, а не по плану,
   // который могли отредактировать после запуска.
   const plan = reportPlanOfRun(run);
-  const [entry, final, snapshot, confirmed] = await Promise.all([
+  const [entry, final, snapshot, confirmed, reinforcement] = await Promise.all([
     getRoomHistory(code).catch(() => null),
     run.finalRoomCode ? getRoomHistory(run.finalRoomCode).catch(() => null) : null,
     loadPracticalSnapshot(code).catch(() => ({})),
-    loadConfirmedResult(code).catch(() => null)
+    loadConfirmedResult(code).catch(() => null),
+    run.reinforcementRoomCode && run.reinforcementRoomCode !== code
+      ? getRoomHistory(run.reinforcementRoomCode).catch(() => null)
+      : Promise.resolve(run.reinforcementStarted ? (room.lesson.reinforcementResult || null) : null)
   ]);
   if (!entry) {
     page.replaceChildren(h("div", { class: "page-head" }, h("h1", {}, "Отчёт занятия"), back()),
@@ -75,7 +78,7 @@ async function render(page, code) {
   const box = h("div", {});
   const assemble = () => buildLessonReport({
     plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
-    entry, final, battle: entry.battle || null, practical, decisions: cleanDecisions(decisions)
+    entry, final, battle: entry.battle || null, practical, reinforcement, decisions: cleanDecisions(decisions)
   });
   let report = assemble();
   const paint = () => box.replaceChildren(buildReportView(report, {

@@ -14,7 +14,7 @@ import {
   subscribeDuels, ensureDuelsDoc, updateDuelsDoc, saveDuelAnswer, readDuelAnswers,
   saveRoomHistory
 } from "../../core/rooms.js";
-import { ensureLessonHistorySaved } from "../../core/lesson-store.js";
+import { ensureLessonHistorySaved, saveReinforcementResult } from "../../core/lesson-store.js";
 import { buildRoomHistorySnapshot } from "../../core/room-history.js";
 import {
   tieGroups, buildDuelsDoc, withGroup, applyDuelPlaces, duelGroupsChanged,
@@ -129,9 +129,17 @@ let finishLiveBusy = false;
 let duelWriteBusy = false;
 let historySaveBusy = false;       // сохранение снимка истории — один поток
 let historySavePromise = null;    // обещание текущего сохранения истории
-let historySavedCode = null;       // код комнаты, снимок которой уже сохранён
+let historySavedCode = null;       // код комнаты, снимок которого уже сохранён
 let lessonAutoSaveTried = false;    // флаг попытки автосохранения отчёта занятия
 const duelAnswerKnown = new Map(); // ответId → true (свой ответ на раунд уже принят)
+// Reveals state: сырые документы и нормализованная карта.
+// revealNs — префикс закрепления (например "r17x_"), при наличии
+// в подписке collection("reveals") лежат и входные тест‑разкрытия
+// (id "0","1",…) и закрепление (id "r17x_0",…).
+let revealsRaw = [];
+let loadedTestId = "";
+let testReloadBusy = false;
+let lastTestReloadAt = 0;
 let local = null;
 
 // Обратный замеченный предыдущее «событийное» состояние комнаты.
@@ -218,6 +226,10 @@ function reset() {
   pageRef = null;
   leaderRef = null;
   statusRef = null;
+  revealsRaw = [];
+  loadedTestId = "";
+  testReloadBusy = false;
+  lastTestReloadAt = 0;
   local = {
     room: null, players: [], scores: [], reveals: {}, reactions: [],
     profiles: new Map(), test: null, keys: null, keysReady: false,
@@ -243,6 +255,61 @@ function reset() {
 reset();
 
 let hostBeat = null; // таймер присутствия ведущего
+
+// Нормализация reveals: фильтрует по revealNs и кладёт в local.reveals
+// плоскими ключами (как раньше), чтобы всем читателям (лидерборд, серии,
+// финализация авто-вопросов) не нужно было знать про префиксы.
+function applyReveals() {
+  const room = local.room;
+  const ns = room?.revealNs || "";
+  const out = {};
+  revealsRaw.forEach(item => {
+    const id = item.id;
+    let key;
+    if (ns) {
+      // пропускаем документы, у которых нет префикса ${ns}_
+      if (!id.startsWith(ns + "_")) return;
+      key = id.slice(ns.length + 1);
+    } else {
+      key = id;
+    }
+    out[key] = item.data;
+  });
+  local.reveals = out;
+}
+
+async function reloadTestForRoom() {
+  const room = local.room;
+  const tid = room?.testId;
+  if (!room || !tid || tid === loadedTestId || testReloadBusy || Date.now() - lastTestReloadAt < 5000) return;
+  testReloadBusy = true;
+  lastTestReloadAt = Date.now();
+  const wasHost = role() === "host";
+  if (wasHost) local.keysReady = false;
+  try {
+    const [testDoc, keys] = await Promise.all([
+      loadTestPublic(tid).catch(err => {
+        console.error("Тест комнаты:", err);
+        return null;
+      }),
+      wasHost ? loadKeys(tid).catch(() => null) : Promise.resolve(null)
+    ]);
+    if (local.room?.testId !== tid) return; // гонка
+    local.test = testDoc;
+    if (wasHost) {
+      local.keys = keys;
+      local.keysReady = true;
+    }
+    loadedTestId = tid;
+  } catch (err) {
+    console.error("Тест комнаты:", err);
+    if (wasHost) {
+      local.keysReady = true;
+    }
+  } finally {
+    testReloadBusy = false;
+  }
+}
 
 function stopInterval(timer) {
   try { clearInterval(timer); } catch (e) { /* уже остановлен */ }
@@ -451,7 +518,7 @@ function signature() {
     testReady: Boolean(local.test),
     keysReady: local.keysReady,
     hasMaterial: local.hasMaterial
-  }) + `|duel=${duelViewSig()}|mode=${room?.mode ?? ""}`;
+  }) + `|duel=${duelViewSig()}|mode=${room?.mode ?? ""}|testId=${room?.testId ?? ""}`;
 }
 
 // Подпись дуэлей для пересборки вида: ведущий реагирует на весь документ,
@@ -644,6 +711,7 @@ export default async function RoomPage() {
   local.code = code;
   local.room = decorateRoom(probeResult);
   local.roomLoaded = true;
+  applyReveals();
   local.receivedMs = Date.now();
 
   const isHost = isStaff() && probeResult.hostId === State.user?.uid;
@@ -677,6 +745,7 @@ export default async function RoomPage() {
     local.test = testDoc;
     local.keys = keys;
     local.keysReady = true;
+    loadedTestId = probeResult.testId;
     // Материалы темы лобби: опубликованные книги и PDF с topicId теста.
     // Читают правила: студентам — только опубликованные и вне активной
     // попытки; в лобби попытки ещё нет, гость исключён выше по hasMaterial.
@@ -785,6 +854,8 @@ export default async function RoomPage() {
       if (room) {
         local.room = decorateRoom(room);
         local.roomLoaded = true;
+        applyReveals();
+        void reloadTestForRoom();
       }
       local.receivedMs = Date.now();
       clearError("room");
@@ -848,8 +919,8 @@ export default async function RoomPage() {
   unsubs.push(onSnapshot(
     collection(db, "rooms", code, "reveals"),
     snapshot => {
-      local.reveals = {};
-      snapshot.docs.forEach(item => { local.reveals[item.id] = item.data(); });
+      revealsRaw = snapshot.docs.map(item => ({ id: item.id, data: item.data() }));
+      applyReveals();
       clearError("reveals");
       wake();
     },
@@ -966,7 +1037,7 @@ async function hostAutoDuties() {
   try {
     const keysByPos = keysByPosition(local.keys, room);
     for (const position of todo) {
-      await revealAutoQuestion({ code: local.code, position, keysByPos });
+      await revealAutoQuestion({ code: local.code, position, keysByPos, revealNs: local.room?.revealNs || "" });
     }
     // Очки пересчитываются с нуля по всем завершённым вопросам.
     const speed = room.speedBonus === false
@@ -1056,6 +1127,7 @@ function scheduleRender(page) {
   manageDuels();
   // История: снимок итогового отчёта при завершении — тоже один поток.
   manageHistorySave();
+  manageReinforcementSave();
   fillStatusBarIfChanged();
   updateLeaderboard();
   // «Толпа» (ответы и очки других участников, входы/выходы) обновляется
@@ -2172,7 +2244,8 @@ async function manualClose(room, { auto = false } = {}) {
       speed: {
         qDurationSec: questionDurationSec(local.test, room.settings),
         qStarts: qStartsMs(room)
-      }
+      },
+      revealNs: local.room?.revealNs || ""
     });
     // Снапшоты обновят состояние; принудительно перерисуем, чтобы
     // кнопка «Следующий вопрос» появилась сразу.
@@ -2205,6 +2278,7 @@ async function guardFinishLive() {
     await finishAutoTest(local.code);
     // оптимистично обновим состояние
     local.room = { ...local.room, liveState: "completed", registrationOpen: false };
+    applyReveals();
     lastSignature = null;
     scheduleRender(null);
     await manageHistorySave(true);
@@ -3205,6 +3279,28 @@ function manageHistorySave(force = false) {
   });
   historySavePromise = p;
   return p;
+}
+
+let reinforcementSaveBusy = false;
+function manageReinforcementSave() {
+  const room = local.room;
+  const run = room?.lesson;
+  if (!run?.reinforcementStarted || run.reinforcementResult || reinforcementSaveBusy) return;
+  if (role() !== "host" || !local.keysReady) return;
+  if (room.liveState !== "completed") return;
+  // локально загруженный тест обязан совпадать с тестом комнаты — иначе снимок был бы от НЕГОГО теста
+  if ((room.testId || "") !== (local.test?.id || "")) return;
+  reinforcementSaveBusy = true;
+  (async () => {
+    const { input, grades, report } = finalData();
+    const snapshot = buildRoomHistorySnapshot({
+      room, test: local.test, players: local.players, scores: local.scores, duels: local.duels,
+      keysByPos: input.keysByPos, questions: input.questions, positions: input.positions,
+      grades, report, meta: finalMeta
+    });
+    await saveReinforcementResult(local.code, snapshot);
+  })().catch(err => console.error("История закрепления:", err))
+    .finally(() => { reinforcementSaveBusy = false; });
 }
 
 // Панель вкладки. Каждый случай собирается из существующих модулей:

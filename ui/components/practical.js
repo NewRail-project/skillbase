@@ -1,7 +1,11 @@
 // ui/components/practical.js — экраны практической диагностики двух команд:
-//   buildPracticalPlayer — участник/капитан: своя таблица, черновик, отправка;
-//   buildPracticalHost   — преподаватель: статусы команд, проверка, решения,
-//                          подтверждение результата и победитель;
+//   buildPracticalPlayer — участник/капитан: при hostEntry=true полей ввода нет
+//                          (в занятии таблицы заполняет ведущий), иначе черновик
+//                          и отправка как в самостоятельной Battle;
+//   buildPracticalHost   — преподаватель: в занятии подготовка сразу включает
+//                          ENTRY_MODE.HOST (ввод на доске, команды не пишут),
+//                          статусы команд, проверка, решения, подтверждение
+//                          результата и победитель;
 //   buildPracticalScreen — проектор/наблюдатель: статусы и итог, без ответов
 //                          до подтверждения.
 //
@@ -59,7 +63,7 @@ const statusChip = (text, kind = "") => h("span", { class: `pr-chip ${kind}`.tri
 // ---------- Участник / капитан ----------
 
 // api: { saveDraft(cells), submit(cells) }; getMe() → { team, isCaptain }
-export function buildPracticalPlayer({ api, getMe, submitLabel = "Отправить таблицу", submitConfirm = "После отправки таблицу нельзя изменить. Отправить?", pendingNote = "Таблица отправлена и зафиксирована. Ждём результат преподавателя.", confirmSubmit = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true), schedule = (fn, ms) => setTimeout(fn, ms), clear = (id) => clearTimeout(id), autosaveMs = 1500 }) {
+export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabel = "Отправить таблицу", submitConfirm = "После отправки таблицу нельзя изменить. Отправить?", pendingNote = "Таблица отправлена и зафиксирована. Ждём результат преподавателя.", confirmSubmit = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true), schedule = (fn, ms) => setTimeout(fn, ms), clear = (id) => clearTimeout(id), autosaveMs = 1500 }) {
   let task = null;
   let sub = null;
   let draft = {};
@@ -102,7 +106,9 @@ export function buildPracticalPlayer({ api, getMe, submitLabel = "Отправи
   function paint() {
     const { team, isCaptain } = me();
     const confirmed = task?.status === TASK_STATUS.CONFIRMED;
-    const permission = canEditSubmission({ taskStatus: task?.status, submission: sub, isCaptain: Boolean(isCaptain) });
+    const permission = hostEntry
+      ? { ok: false, reason: "Таблицу заполняет ведущий на доске." }
+      : canEditSubmission({ taskStatus: task?.status, submission: sub, isCaptain: Boolean(isCaptain) });
     const submitted = sub?.status === SUBMISSION.SUBMITTED;
     const nextSig = JSON.stringify([team, Boolean(task), task?.status, task?.title, (task?.rows || []).length, submitted, permission.ok, isCaptain, confirmed]);
 
@@ -122,10 +128,16 @@ export function buildPracticalPlayer({ api, getMe, submitLabel = "Отправи
       inputs = table.inputs;
       answerEls = table.answers;
       const head = h("header", { class: "pr-head" },
-        h("p", { class: "pr-kicker" }, `${TEAM_NAME[team] || ""} · ${confirmed ? "результат" : submitted ? "отправлено" : "заполняется"}`),
+        h("p", { class: "pr-kicker" }, `${TEAM_NAME[team] || ""} · ${confirmed ? "результат" : submitted ? "отправлено" : hostEntry ? "ввод на доске" : "заполняется"}`),
         h("h2", {}, task.title),
         task.description ? h("p", { class: "pr-desc" }, task.description) : null);
-      const parts = [head, table.el];
+      // В режиме ведущего подсказка идёт над таблицей: на телефоне её видно сразу.
+      const hostNote = hostEntry && !confirmed && !permission.ok && !submitted
+        ? h("p", { class: "pr-note" }, "Таблицу заполняет ведущий на доске.")
+        : null;
+      const parts = [head];
+      if (hostNote) parts.push(hostNote);
+      parts.push(table.el);
       if (permission.ok) {
         const save = h("button", { type: "button", class: "btn secondary", "data-action": "save" }, "Сохранить черновик");
         save.addEventListener("click", () => persist(false));
@@ -144,7 +156,7 @@ export function buildPracticalPlayer({ api, getMe, submitLabel = "Отправи
           h("b", {}, `Результат: ${fmt(r.score)} из ${fmt(r.max)} (${fmt(r.percent)}%)`),
           // Победитель практики известен, когда проверены обе команды; до этого — только счёт.
           r.winner === undefined ? null : h("span", {}, r.winner === "tie" ? "Ничья: у команд одинаковый результат." : won ? "Ваша команда победила в практике." : "В практике победила другая команда.")));
-      } else {
+      } else if (!hostNote) {
         parts.push(h("p", { class: "pr-note" }, submitted ? pendingNote
           : isCaptain ? permission.reason : "Таблицу заполняет капитан команды. Здесь видно его ответы."));
       }
@@ -375,25 +387,40 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
     return el;
   }
 
+  // Подготовка/переключение на ввод ведущим: задания закрываются для команд,
+  // ENTRY_MODE.HOST включается и сохраняется в battleRounds/practical_entry.
+  // seedFromSubs — при переключении уже внесённые капитанами значения не теряем.
+  async function enableHostEntry({ seedFromSubs = false } = {}) {
+    for (const t of TEAMS) await api.setStatus(t, TASK_STATUS.CLOSED); // команды сами не пишут
+    const seed = (team) => (seedFromSubs ? subs[team]?.cells || {} : {});
+    entry = { mode: ENTRY_MODE.HOST, a: { ...seed("a"), ...entry.a }, b: { ...seed("b"), ...entry.b } };
+    board = null; boardSig = null;
+    await api.saveEntry(entry, tasks);
+  }
+
+  const HOST_ENTRY_NOTE = "Команды называют значения вслух, вы вносите их в таблицы обеих команд; с телефонов они не пишут.";
+
   function paint() {
     const showBoard = hostMode() && prepared() && !confirmed() && !reviewing;
     const parts = [h("h2", {}, "Практическая диагностика"), showBoard ? hostBoard() : h("div", { class: "pr-team-cards" }, teamCard("a"), teamCard("b"))];
     const controls = [];
     checkBtn = null;
     if (!prepared()) {
-      const b = h("button", { type: "button", class: "btn primary", "data-action": "setup" }, "Подготовить и открыть задания");
-      b.addEventListener("click", () => run("Готовим задания", async () => { await api.setup(); await api.setStatus("a", TASK_STATUS.OPEN); await api.setStatus("b", TASK_STATUS.OPEN); }));
+      const b = h("button", { type: "button", class: "btn primary", "data-action": "setup" },
+        hostEntryAvailable ? "Подготовить практику" : "Подготовить и открыть задания");
+      b.addEventListener("click", () => run("Готовим задания", async () => {
+        await api.setup();
+        if (hostEntryAvailable) {
+          await enableHostEntry(); // занятие: подготовка сразу включает ввод ведущим
+        } else {
+          // Старая комната без api.saveEntry: задания открываются для капитанов.
+          await api.setStatus("a", TASK_STATUS.OPEN);
+          await api.setStatus("b", TASK_STATUS.OPEN);
+        }
+      }));
       controls.push(b);
       if (hostEntryAvailable) {
-        const bh = h("button", { type: "button", class: "btn secondary", "data-action": "setup-host" }, "Подготовить для ввода на доске");
-        bh.addEventListener("click", () => run("Готовим задания", async () => {
-          await api.setup();
-          for (const t of TEAMS) await api.setStatus(t, TASK_STATUS.CLOSED); // команды сами не пишут
-          entry = { mode: ENTRY_MODE.HOST, a: {}, b: {} };
-          boardSig = null; board = null;
-          await api.saveEntry(entry, tasks);
-        }));
-        controls.push(bh, h("p", { class: "pr-note" }, "«Ввод на доске»: команды называют значения вслух, вы вносите их в таблицы сами."));
+        controls.push(h("p", { class: "pr-note" }, HOST_ENTRY_NOTE));
       }
     } else if (!confirmed() && hostMode()) {
       // Ввод ведущим: единственное действие — «Проверить».
@@ -408,21 +435,29 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
         controls.push(checkBtn, h("p", { class: "pr-note" }, "Внесите значения обеих команд и нажмите «Проверить»: очки начисляются по правильности ответов."));
       }
     } else if (!confirmed()) {
-      const toggle = h("button", { type: "button", class: "btn secondary", "data-action": "toggle" }, open() ? "Закрыть приём ответов" : "Открыть задания");
-      toggle.addEventListener("click", () => run("Меняем статус", async () => {
-        const to = open() ? TASK_STATUS.CLOSED : TASK_STATUS.OPEN;
-        for (const t of TEAMS) await api.setStatus(t, to);
-      }));
-      controls.push(toggle);
-      const both = TEAMS.every(t => subs[t]?.status === SUBMISSION.SUBMITTED);
-      const determine = h("button", { type: "button", class: "btn primary", "data-action": "determine", disabled: !both }, "Определить результат");
-      determine.addEventListener("click", () => run("Загружаем ключи", async () => {
-        for (const t of TEAMS) keys[t] = await api.loadKeys(t);
-        if (!loadedReview) { overrides = { a: {}, b: {}, ...(await api.loadReview()) }; loadedReview = true; }
-        reviewing = true;
-      }));
-      controls.push(determine);
-      if (!both) controls.push(h("p", { class: "pr-note" }, "Кнопка станет доступна, когда обе команды отправят таблицы."));
+      if (hostEntryAvailable) {
+        const toHost = h("button", { type: "button", class: "btn secondary", "data-action": "to-host" }, "Включить ввод на доске");
+        toHost.addEventListener("click", () => run("Переключаем режим", async () => {
+          await enableHostEntry({ seedFromSubs: true }); // значения капитанов не теряем
+        }));
+        controls.push(toHost, h("p", { class: "pr-note" }, HOST_ENTRY_NOTE));
+      } else {
+        const toggle = h("button", { type: "button", class: "btn secondary", "data-action": "toggle" }, open() ? "Закрыть приём ответов" : "Открыть задания");
+        toggle.addEventListener("click", () => run("Меняем статус", async () => {
+          const to = open() ? TASK_STATUS.CLOSED : TASK_STATUS.OPEN;
+          for (const t of TEAMS) await api.setStatus(t, to);
+        }));
+        controls.push(toggle);
+        const both = TEAMS.every(t => subs[t]?.status === SUBMISSION.SUBMITTED);
+        const determine = h("button", { type: "button", class: "btn primary", "data-action": "determine", disabled: !both }, "Определить результат");
+        determine.addEventListener("click", () => run("Загружаем ключи", async () => {
+          for (const t of TEAMS) keys[t] = await api.loadKeys(t);
+          if (!loadedReview) { overrides = { a: {}, b: {}, ...(await api.loadReview()) }; loadedReview = true; }
+          reviewing = true;
+        }));
+        controls.push(determine);
+        if (!both) controls.push(h("p", { class: "pr-note" }, "Кнопка станет доступна, когда обе команды отправят таблицы."));
+      }
     } else {
       const r = tasks.a.result;
       parts.push(h("div", { class: "pr-announce", "data-winner": r?.winner === "a" || r?.winner === "b" ? r.winner : "tie", role: "status" },

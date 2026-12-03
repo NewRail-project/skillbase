@@ -7,6 +7,11 @@ import { renderTable } from "./practical.js";
 import { STAGE_LABEL } from "../../core/lesson-plan.js";
 
 const fmt = (n, suffix = "") => (n === null || n === undefined || Number.isNaN(n) ? "—" : `${Math.round(Number(n) * 10) / 10}${suffix}`);
+// Ячейка теста: процент, верно/всего и число ошибок. У сохранённых старых
+// отчётов поля теста может не быть — тогда «нет данных» (не падает).
+const testCell = (t) => t?.available
+  ? `${fmt(t.percent, "%")} (${t.correct}/${t.total}, ошибок ${Math.max(0, (t.answered ?? t.total) - t.correct)})`
+  : "нет данных";
 const TEAM = { a: "Команда А", b: "Команда Б" };
 const STAGE_STATE = { done: "пройден", missed: "пропустил", not_held: "не проводился", off: "не запланирован" };
 
@@ -35,7 +40,8 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
     h("li", { "data-status": s.status }, `${s.label}: ${{ done: "завершён", skipped: "пропущен", current: "не завершён", next: "не начат", upcoming: "не начат" }[s.status] || s.status}`)));
 
   const cards = h("div", { class: "lr-cards" },
-    card("Входной тест", S.entry?.available ? fmt(S.entry.averagePercent, "%") : "—", S.entry?.available ? `средний результат, участников: ${S.entry.participants}` : "нет данных"),
+        card("Входной тест", S.entry?.available ? fmt(S.entry.averagePercent, "%") : "—", S.entry?.available ? `средний результат, участников: ${S.entry.participants}` : "нет данных"),
+    card("Закрепление", S.reinforcement?.available ? fmt(S.reinforcement.averagePercent, "%") : "—", S.reinforcement?.available ? `средний результат, участников: ${S.reinforcement.participants}` : "нет данных"),
     card("Итоговый тест", S.final?.available ? fmt(S.final.averagePercent, "%") : "—", S.final?.available ? `средний результат, участников: ${S.final.participants}` : "нет данных"),
     card("Динамика", S.dynamics?.available ? `${S.dynamics.averageDelta > 0 ? "+" : ""}${fmt(S.dynamics.averageDelta)} п.п.` : "—", S.dynamics?.available ? `выросли: ${S.dynamics.improved}, снизились: ${S.dynamics.declined}` : "нужны оба теста"),
     card("Battle", winnerText(S.battle), S.battle?.available ? `счёт ${fmt(S.battle.scores?.a)} : ${fmt(S.battle.scores?.b)}` : ""),
@@ -61,7 +67,7 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
   }
 
   // Индивидуальные результаты.
-  const head2 = ["Участник", "Входной", "Итоговый", "Динамика", "Battle", "Практика (команда)", "Участие", "Вклад", "Командная работа", "Рекомендуемая оценка за занятие", "Готовность", "Итоговая оценка"];
+  const head2 = ["Участник", "Входной", "Закрепление", "Итоговый", "Динамика", "Battle", "Практика (команда)", "Участие", "Вклад", "Командная работа", "Рекомендуемая оценка за занятие", "Готовность", "Итоговая оценка"];
   const rows = (report.people || []).map(p => {
     const rec = p.recommended || {};
     const decided = decisions[p.uid] || p.decision || null;
@@ -87,8 +93,9 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
     const stageLine = Object.entries(p.stages || {}).filter(([, v]) => v !== "off").map(([k, v]) => `${STAGE_LABEL[k]}: ${STAGE_STATE[v]}`).join("; ");
     return h("tr", { "data-uid": p.uid },
       h("th", { scope: "row", class: "lr-name" }, h("span", {}, p.name), h("small", {}, stageLine)),
-      h("td", {}, p.entry?.available ? `${fmt(p.entry.percent, "%")} (${p.entry.correct}/${p.entry.total})` : "нет данных"),
-      h("td", {}, p.final?.available ? `${fmt(p.final.percent, "%")} (${p.final.correct}/${p.final.total})` : "нет данных"),
+      h("td", {}, testCell(p.entry)),
+      h("td", {}, testCell(p.reinforcement)),
+      h("td", {}, testCell(p.final)),
       h("td", {}, p.dynamics?.available ? `${p.dynamics.delta > 0 ? "+" : ""}${fmt(p.dynamics.delta)} п.п. — ${p.dynamics.label}` : p.dynamics?.label || "—"),
       h("td", {}, p.battle?.available ? `${TEAM[p.battle.teamId] || "—"} · оценка ${fmt(p.battle.grade)}${p.battle.isCaptain ? " · капитан" : ""}` : (p.battle?.reason || "—")),
       h("td", {}, p.practical?.available ? `${fmt(p.practical.teamPercent, "%")}${p.practical.filledTable ? " · заполнил таблицу" : ""}. Личный вклад: не оценён` : "не оценивалась"),

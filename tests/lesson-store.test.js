@@ -321,18 +321,22 @@ test("сохранение плана: вопросы закрепления с�
 });
 
 test("вопросы закрепления оживают обычным опубликованным тестом, ключи уйдут в закрытый документ", async () => {
-  store.set("tests/P9", { id: "P9", title: "Чужой тест" });
-  seedRoom("reinforcement", { planId: "P9" });
+  // Закрепление теперь проходит в той же комнате: входной тест уже
+  // завершён, его история сохранена, у участников есть ответы и очки.
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
+  store.set("roomHistory/" + R, { code: R, entry: true });
+  store.set("rooms/" + R + "/players/u1", { uid: "u1", name: "Игрок" });
+  store.set("rooms/" + R + "/players/u1/answers/0", { answer: 1 });
+  store.set("rooms/" + R + "/players/u1/answers/1", { answer: 0 });
+  store.set("rooms/" + R + "/scores/u1", { uid: "u1", name: "Игрок", score: 55, max: 80, correctCount: 6 });
   const Q = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
   const plan = normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q] } });
-  globalThis.__SB.createRoomImpl = async (args) => {
-    store.set("rooms/REINF1", { code: "REINF1", ...args });
-    return "REINF1";
-  };
-  await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile });
+  let created = 0;
+  globalThis.__SB.createRoomImpl = async () => { created += 1; return "REINF1"; };
+  const code = await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile });
   // проверки
+  assert.equal(created, 0, "новая комната не создаётся");
   assert.ok(store.has("tests/reinforce__P9"), "создан публичный тест tests/reinforce__P9");
-  assert.equal(store.get("tests/P9").title, "Чужой тест", "чужой тест не перезаписан");
   const pubTest = store.get("tests/reinforce__P9");
   assert.equal(pubTest.status, "published", "тест опубликован");
   // в публичном документе НЕТ correct: проверяем безопасность
@@ -342,29 +346,86 @@ test("вопросы закрепления оживают обычным опу
   // ключи в закрытом документе
   const keysDoc = store.get(`testKeys/reinforce__P9`);
   assert.deepEqual(keysDoc.items["0"].correct, [0], "в key документе есть correct:[0]");
-  // комната создана
-  assert.ok(store.get("rooms/REINF1"), "комната REINF1 создана");
-  assert.equal(store.get(`rooms/${R}`).lesson.reinforcementRoomCode, "REINF1", "код комнаты записан во входную");
-  // повторный вызов возвращает тот же код
+  // та же комната: тест вешается на неё, новая не создана
+  const room = store.get(`rooms/${R}`);
+  assert.equal(code, R, "возврат — код той же комнаты");
+  assert.ok(!store.has("rooms/REINF1"), "комнаты REINF1 не существует");
+  assert.ok(room.lesson.reinforcementStarted > 0, "lesson.reinforcementStarted установлен");
+  assert.ok(!room.lesson.reinforcementRoomCode, "код отдельной комнаты не записан");
+  assert.equal(room.testId, "reinforce__P9");
+  assert.equal(room.testTitle, "Закрепление: Т");
+  assert.equal(room.questionCount, 1);
+  assert.equal(room.liveState, "waiting");
+  assert.equal(room.phase, "idle");
+  assert.equal(room.currentQuestion, -1);
+  assert.equal(room.qStartedAt, null);
+  assert.deepEqual(room.qStarts, {});
+  assert.equal(room.autoStartedAt, null);
+  assert.equal(typeof room.revealNs, "string");
+  assert.ok(room.revealNs.length > 0, "revealNs — непустой префикс раскрытий");
+  // прошлые ответы и очки предыдущей попытки очищены
+  assert.ok(!store.has("rooms/" + R + "/players/u1/answers/0"), "ответ 0 удалён");
+  assert.ok(!store.has("rooms/" + R + "/players/u1/answers/1"), "ответ 1 удалён");
+  const score = store.get("rooms/" + R + "/scores/u1");
+  assert.equal(score.score, 0, "очки обнулены");
+  assert.equal(score.max, 0);
+  assert.equal(score.correctCount, 0);
+  assert.equal(score.streak, 0);
+  assert.equal(score.bestStreak, 0);
+  assert.equal(score.name, "Игрок");
+  assert.ok(store.get("roomHistory/" + R).entry === true, "roomHistory входного теста не изменился");
+  // повторный вызов идемпотентен: ничего не пересоздаётся
+  const startedBefore = store.get(`rooms/${R}`).lesson.reinforcementStarted;
   const again = await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile });
-  assert.equal(again, "REINF1", "повторный вызов возвращает тот же код");
+  assert.equal(created, 0, "повторный вызов тоже без createRoom");
+  assert.equal(again, R);
+  assert.equal(store.get(`rooms/${R}`).lesson.reinforcementStarted, startedBefore, "время старта не переписано");
+  assert.ok(!store.has("rooms/" + R + "/players/u1/answers/0"), "ответы не пересозданы");
   delete globalThis.__SB.createRoomImpl;
 });
 
+test("краевой: входной тест завершён, но история ещё не сохранена — отказ до записи", async () => {
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
+  // roomHistory/R намеренно отсутствует.
+  const Q = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
+  const plan = normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q] } });
+  await assert.rejects(
+    () => lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile }),
+    (e) => e.code === "history" && /ещё не сохранены/.test(e.message)
+  );
+  assert.ok(!store.has("tests/reinforce__P9"), "тест не материализован: сбой до записи");
+  assert.equal(store.get(`rooms/${R}`).lesson.reinforcementStarted, undefined, "комната не тронута");
+});
+
+test("краевой: входной тест пропущен — история не нужна, закрепление запускается", async () => {
+  seedRoom("reinforcement", { planId: "P9", skipped: { entry_test: 1 } });
+  // roomHistory/R намеренно отсутствует: входной тест не проводился.
+  const Q = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
+  const plan = normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q] } });
+  const code = await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile });
+  assert.equal(code, R);
+  assert.ok(store.get(`rooms/${R}`).lesson.reinforcementStarted > 0);
+  assert.ok(store.has("tests/reinforce__P9"));
+});
+
 test("краевые: отказы startReinforcementRoom без зависания", async () => {
+  // disabled: план отклоняется ещё ДО чтения комнаты (planCheck→normalizePlan→normalize→validatePlan→fail).
   const disabledPlan = normalizePlan({ topic: "Т", stages: { reinforcement: false } });
   await assert.rejects(
     () => lesson.startReinforcementRoom({ entryCode: R, plan: disabledPlan, lessonId: "P9", profile: globalThis.__SB.profile }),
     /не включён этап «Закрепление материала»/
   );
 
+  // empty questions: план валиден, комната есть, materialize бросает,
+  // но ДО записи tests (проверка questions.length идёт раньше setDoc).
+  seedRoom("reinforcement", { planId: "P9" });
   const emptyQuestionsPlan = normalizePlan({ topic: "Т", stages: { reinforcement: true }, reinforcement: { questions: [] } });
   await assert.rejects(
     () => lesson.startReinforcementRoom({ entryCode: R, plan: emptyQuestionsPlan, lessonId: "P9", profile: globalThis.__SB.profile }),
     /нет вопросов закрепления/
   );
 
-  // Проверяем, что createRoomImpl не вызывался и в store нет документов из коллекции tests
+  // Проверяем, что никаких тестовых документов не осталось после отказов.
   const testDocs = [...store.keys()].filter(k => k.startsWith("tests/"));
   assert.equal(testDocs.length, 0);
 });
