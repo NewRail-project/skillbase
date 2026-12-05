@@ -13,7 +13,7 @@
 // двойной клик или две вкладки не продвинут занятие дважды.
 import {
   db, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where,
-  runTransaction, serverTimestamp, onSnapshot
+  runTransaction, serverTimestamp, onSnapshot, writeBatch
 } from "../shared/firebase.js";
 import { State, isStaff } from "./auth.js";
 import { createRoom, getRoom, getRoomHistory } from "./rooms.js";
@@ -218,6 +218,35 @@ async function materializeReinforcementTest({ plan, lessonId, entry }) {
   return { ...publicTest, id: testId, status: "published" };
 }
 
+// Очистка прошлой попытки перед новым тестом в этой же комнате: ответы всех
+// игроков удаляются, таблица баллов обнуляется. Чтения идут параллельно, записи —
+// пакетами (до 400 операций): раньше сотни операций шли по одной, и при слабой
+// сети запуск закрепления занимал минуты. Пакет атомарен, повтор после сбоя
+// безопасен (удалённое повторно не удаляется, обнулённое остаётся нулём).
+const CLEAR_BATCH = 400;
+async function clearPreviousAttempt(entry) {
+  const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
+  const perPlayer = await Promise.all(playersSnap.docs.map(async (player) => {
+    const ansSnap = await getDocs(query(collection(db, "rooms", entry, "players", player.id, "answers")));
+    return ansSnap.docs.map((ans) => doc(db, "rooms", entry, "players", player.id, "answers", ans.id));
+  }));
+  const scoresSnap = await getDocs(query(collection(db, "rooms", entry, "scores")));
+  const ops = [
+    ...perPlayer.flat().map((ref) => ({ kind: "delete", ref })),
+    ...scoresSnap.docs.map((s) => ({
+      kind: "update", ref: doc(db, "rooms", entry, "scores", s.id),
+      data: { uid: s.id, name: s.data()?.name || "", score: 0, max: 0, correctCount: 0, streak: 0, bestStreak: 0, trail: "", updatedAt: serverTimestamp() }
+    }))
+  ];
+  for (let i = 0; i < ops.length; i += CLEAR_BATCH) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + CLEAR_BATCH)) {
+      if (op.kind === "delete") batch.delete(op.ref); else batch.update(op.ref, op.data);
+    }
+    await batch.commit();
+  }
+}
+
 // Закрепление проходит в ТОЙ ЖЕ комнате занятия (входной): тест
 // материализуется как обычный опубликованный тест tests/reinforce__{lessonId}
 // и вешается на документ комнаты, Live-состояние сбрасывается. Новая комната
@@ -245,20 +274,7 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
   // чтобы сбой после этого не оставил старые ответы в новом тесте.
   // Ответы удаляет хост (правила: players/{pid}/answers — update, delete
   // только isRoomHost); scores правилами удалить нельзя — обнуляем.
-  const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
-  for (const player of playersSnap.docs) {
-    const ansSnap = await getDocs(query(collection(db, "rooms", entry, "players", player.id, "answers")));
-    for (const ans of ansSnap.docs) {
-      await deleteDoc(doc(db, "rooms", entry, "players", player.id, "answers", ans.id));
-    }
-  }
-  const scoresSnap = await getDocs(query(collection(db, "rooms", entry, "scores")));
-  for (const s of scoresSnap.docs) {
-    await updateDoc(doc(db, "rooms", entry, "scores", s.id), {
-      uid: s.id, name: s.data()?.name || "", score: 0, max: 0,
-      correctCount: 0, streak: 0, bestStreak: 0, trail: "", updatedAt: serverTimestamp()
-    });
-  }
+  await clearPreviousAttempt(entry);
   const ref = roomRef(entry);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -281,21 +297,53 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
 }
 
 // Снимок результата этапа закрепления — отдельно от roomHistory входного
-// теста (тот документ уже создан и неизменяем). Идемпотентно: повторное
-// сохранение — no-op.
+// теста (тот документ уже создан и неизменяем). Результаты (имена и ответы
+// студентов) хранятся в закрытом документе testKeys/lessonreinf__КОД: читают
+// только сотрудники организации. В документе комнаты их держать нельзя —
+// комнату читает любой вошедший пользователь и гость, а доступ к ответам студентов
+// есть только у ведущего и администратора. В комнате остаётся только отметка
+// reinforcementSaved. Идемпотентно: повторное сохранение — no-op.
+export const reinforcementDocId = (code) => `lessonreinf__${normalizeRoomCode(code) || String(code)}`;
+
 export async function saveReinforcementResult(code, snapshot) {
   const entry = normalizeRoomCode(code);
   if (!entry) throw fail("Некорректный код комнаты.");
+  const uid = State?.user?.uid;
+  const orgId = State?.profile?.orgId;
+  if (!uid || !orgId) throw fail("Профиль организации не загружен.");
   const ref = roomRef(entry);
+  const keysRef = doc(db, "testKeys", reinforcementDocId(entry));
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists() || !snap.data()?.lesson) throw fail("Это не комната занятия.");
     const run = snap.data().lesson;
     if (!run.reinforcementStarted) return { saved: false, reason: "not-started" };
-    if (run.reinforcementResult) return { saved: false, reason: "exists" };
-    tx.update(ref, { lesson: { ...run, reinforcementResult: snapshot }, updatedAt: serverTimestamp() });
+    if (run.reinforcementSaved || run.reinforcementResult) return { saved: false, reason: "exists" };
+    tx.set(keysRef, {
+      kind: "reinforcementResult", code: entry, orgId, authorId: uid,
+      snapshot: JSON.parse(JSON.stringify(snapshot)), savedAt: serverTimestamp()
+    });
+    tx.update(ref, { lesson: { ...run, reinforcementSaved: true }, updatedAt: serverTimestamp() });
     return { saved: true };
   });
+}
+
+// Результат закрепления для отчёта. Старые занятия хранили его прямо в комнате
+// (lesson.reinforcementResult) — они читаются как раньше. Нет данных — null.
+export async function loadReinforcementResult(code) {
+  const entry = normalizeRoomCode(code);
+  if (!entry) return null;
+  const room = await getRoom(entry).catch(() => null);
+  const run = room?.lesson;
+  if (!run?.reinforcementStarted) return null;
+  if (run.reinforcementResult) return run.reinforcementResult;
+  try {
+    const snap = await getDoc(doc(db, "testKeys", reinforcementDocId(entry)));
+    return snap.exists() ? (snap.data().snapshot || null) : null;
+  } catch (err) {
+    console.warn("Результат закрепления не прочитан:", err?.code || err?.message || err);
+    return null;
+  }
 }
 
 // ---------- История занятий ----------
@@ -419,11 +467,16 @@ export async function ensureLessonHistorySaved({ code }) {
 
   // Сборка отчёта из тех же источников, что страница отчёта:
   const plan = reportPlanOfRun(run);
-  const [entry, final, snapshot, confirmed] = await Promise.all([
+  const [entry, final, snapshot, confirmed, reinforcement] = await Promise.all([
     getRoomHistory(roomCode).catch(() => null),
     run.finalRoomCode ? getRoomHistory(run.finalRoomCode).catch(() => null) : Promise.resolve(null),
     loadPracticalSnapshot(roomCode).catch(() => ({})),
-    loadConfirmedResult(roomCode).catch(() => null)
+    loadConfirmedResult(roomCode).catch(() => null),
+    // Закрепление: тот же источник, что у страницы отчёта. Без него автосохранённая
+    // (неизменяемая) история теряла бы результаты закрепляющего теста.
+    run.reinforcementRoomCode && run.reinforcementRoomCode !== roomCode
+      ? getRoomHistory(run.reinforcementRoomCode).catch(() => null)
+      : (run.reinforcementStarted ? loadReinforcementResult(roomCode) : Promise.resolve(null))
   ]);
 
   if (!entry) return { saved: false, reason: "no-entry-history" };
@@ -433,7 +486,7 @@ export async function ensureLessonHistorySaved({ code }) {
     plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
     // Ручные решения преподавателя (итоговые оценки), сохранённые в комнате на странице
     // отчёта: автосохранение не должно записать в неизменяемую историю пустые решения.
-    entry, final, battle: entry.battle || null, practical, decisions: await readLessonDecisions(roomCode)
+    entry, final, battle: entry.battle || null, practical, reinforcement, decisions: await readLessonDecisions(roomCode)
   });
 
   return await saveLessonHistory({ code: roomCode, report, finalCode: run.finalRoomCode || "" });

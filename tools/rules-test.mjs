@@ -2444,6 +2444,38 @@ function battleCases() {
             }]
         },
         {
+            name: "Результат закрепления (testKeys/lessonreinf__): сотрудник организации создаёт — разрешено",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/testKeys/lessonreinf__ABCD23`, method: "create", requestResource: true },
+            newDoc: { kind: "reinforcementResult", code: "ABCD23", orgId: ORG, authorId: "teacher1", snapshot: { studentsDetail: [{ uid: "u1", name: "Иван" }] }, updatedAt: ISO },
+            functionMocks: profileMocks("teacher1", "teacher")
+        },
+        {
+            name: "Результат закрепления: сотрудник организации читает — разрешено",
+            expectation: "ALLOW",
+            request: { auth: { uid: "teacher1" }, path: `${DB}/testKeys/lessonreinf__ABCD23`, method: "get" },
+            resource: { data: { kind: "reinforcementResult", orgId: ORG, authorId: "teacher1", snapshot: { studentsDetail: [{ uid: "u1", name: "Иван" }] } } },
+            functionMocks: [...profileMocks("teacher1", "teacher")]
+        },
+        {
+            name: "Результат закрепления: сотрудник другой организации не читает — отказ",
+            expectation: "DENY",
+            request: { auth: { uid: "admin2" }, path: `${DB}/testKeys/lessonreinf__ABCD23`, method: "get" },
+            resource: { data: { kind: "reinforcementResult", orgId: ORG, authorId: "teacher1", snapshot: { studentsDetail: [{ uid: "u1", name: "Иван" }] } } },
+            functionMocks: [...profileMocks("admin2", "admin", "org-other")]
+        },
+        {
+            name: "Результат закрепления: студент не читает оценки — отказ",
+            expectation: "DENY",
+            request: { auth: { uid: "student1" }, path: `${DB}/testKeys/lessonreinf__ABCD23`, method: "get" },
+            resource: { data: { kind: "reinforcementResult", orgId: ORG, authorId: "teacher1", snapshot: { studentsDetail: [{ uid: "u1", name: "Иван" }] } } },
+            functionMocks: [...profileMocks("student1", "student"), {
+                function: "get",
+                args: [{ exactValue: `${DB}/tests/lessonreinf__ABCD23` }],
+                result: { value: null }
+            }]
+        },
+        {
             name: "Battle: игрок без попытки не читает testKeys",
             expectation: "DENY",
             request: {

@@ -10,7 +10,7 @@ import { h } from "../../shared/dom.js";
 import { State } from "../../core/auth.js";
 import { loadCss } from "../../shared/load-css.js";
 import { getRoom, getRoomHistory } from "../../core/rooms.js";
-import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, readLessonDecisions } from "../../core/lesson-store.js";
+import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, readLessonDecisions, loadReinforcementResult } from "../../core/lesson-store.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "../../core/practical-store.js";
 import { buildLessonReport, practicalForReport, cleanDecisions } from "../../core/lesson-report.js";
 import { reportPlanOfRun } from "../../core/lesson-plan.js";
@@ -57,7 +57,7 @@ async function render(page, code) {
     loadConfirmedResult(code).catch(() => null),
     run.reinforcementRoomCode && run.reinforcementRoomCode !== code
       ? getRoomHistory(run.reinforcementRoomCode).catch(() => null)
-      : Promise.resolve(run.reinforcementStarted ? (room.lesson.reinforcementResult || null) : null)
+      : (run.reinforcementStarted ? loadReinforcementResult(code) : Promise.resolve(null))
   ]);
   if (!entry) {
     page.replaceChildren(h("div", { class: "page-head" }, h("h1", {}, "Отчёт занятия"), back()),

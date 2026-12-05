@@ -77,6 +77,7 @@ import { mountBattle, disposeBattle } from "./battle-room.js";
 import { lessonOverride, lessonShell, disposeLesson, setLessonPlayersGetter } from "./lesson-room.js";
 import { createTopBoard } from "../components/top-board.js";
 import { loadBattleSet } from "../../core/battle-set-store.js";
+import { shouldReloadTest, reloadOutcome, reinforcementActive, showsBattle } from "../../core/test-reload.js";
 import {
   duelBankForPlace, extraQuestionsForBattle, mainQuestionsForLaunch, isPreparedQid, countMain, countForPlace, PLACES
 } from "../../core/battle-set.js";
@@ -139,7 +140,7 @@ const duelAnswerKnown = new Map(); // ответId → true (свой ответ
 let revealsRaw = [];
 let loadedTestId = "";
 let testReloadBusy = false;
-let lastTestReloadAt = 0;
+let lastTestReloadFailedAt = 0; // время последнего неудачного обновления теста (повтор не чаще раза в 5 с)
 let local = null;
 
 // Обратный замеченный предыдущее «событийное» состояние комнаты.
@@ -229,7 +230,7 @@ function reset() {
   revealsRaw = [];
   loadedTestId = "";
   testReloadBusy = false;
-  lastTestReloadAt = 0;
+  lastTestReloadFailedAt = 0;
   local = {
     room: null, players: [], scores: [], reveals: {}, reactions: [],
     profiles: new Map(), test: null, keys: null, keysReady: false,
@@ -278,35 +279,41 @@ function applyReveals() {
   local.reveals = out;
 }
 
+// Пока тест/ключи нового testId не загружены, ничего не помечаем загруженным.
+// Раньше сбой сети оставлял local.test = null и loadedTestId = новый id навсегда:
+// ведущий не мог засчитать ответы, участники видели пустой вопрос. Теперь сбой —
+// повтор через 5 секунд (на ближайшем снимке комнаты), а старый тест не затирается.
 async function reloadTestForRoom() {
   const room = local.room;
   const tid = room?.testId;
-  if (!room || !tid || tid === loadedTestId || testReloadBusy || Date.now() - lastTestReloadAt < 5000) return;
+  if (!room || !shouldReloadTest({ testId: tid, loadedTestId, busy: testReloadBusy, lastFailedAt: lastTestReloadFailedAt, now: Date.now() })) return;
   testReloadBusy = true;
-  lastTestReloadAt = Date.now();
   const wasHost = role() === "host";
   if (wasHost) local.keysReady = false;
+  let ok = false;
   try {
     const [testDoc, keys] = await Promise.all([
       loadTestPublic(tid).catch(err => {
         console.error("Тест комнаты:", err);
         return null;
       }),
-      wasHost ? loadKeys(tid).catch(() => null) : Promise.resolve(null)
+      wasHost ? loadKeys(tid).catch(() => null) : Promise.resolve(true)
     ]);
-    if (local.room?.testId !== tid) return; // гонка
-    local.test = testDoc;
-    if (wasHost) {
-      local.keys = keys;
-      local.keysReady = true;
+    if (local.room?.testId !== tid) return; // гонка: комната уже перешла на другой тест
+    const outcome = reloadOutcome({ isHost: wasHost, testDoc, keys: wasHost ? keys : true });
+    if (outcome.ok) {
+      local.test = outcome.test;
+      if (wasHost) {
+        local.keys = outcome.keys;
+        local.keysReady = true;
+      }
+      loadedTestId = tid;
+      ok = true;
     }
-    loadedTestId = tid;
   } catch (err) {
     console.error("Тест комнаты:", err);
-    if (wasHost) {
-      local.keysReady = true;
-    }
   } finally {
+    lastTestReloadFailedAt = ok ? 0 : Date.now();
     testReloadBusy = false;
   }
 }
@@ -853,6 +860,7 @@ export default async function RoomPage() {
     onRoom: room => {
       if (room) {
         local.room = decorateRoom(room);
+        if (reinforcementActive(local.room) && local.duels) local.duels = null;
         local.roomLoaded = true;
         applyReveals();
         void reloadTestForRoom();
@@ -938,7 +946,9 @@ export default async function RoomPage() {
   // рейтинг с уникальными местами нужен каждому).
   unsubs.push(subscribeDuels(
     code,
-    doc => { local.duels = doc; clearError("duels"); wake(); },
+    // Дуэли — только входного теста: id групп и ответы раундов неизменяемы, поэтому
+    // в закреплении они не продолжаются и не подмешиваются в его рейтинг.
+    doc => { local.duels = doc; if (reinforcementActive(local.room)) local.duels = null; clearError("duels"); wake(); },
     error => { setError("duels", error); wake(); }
   ));
 
@@ -2379,6 +2389,7 @@ function manageDuels() {
   if (duelEnsureBusy) return;
   const room = local.room;
   if (!room || role() !== "host") return;
+  if (reinforcementActive(room)) return; // ничья закрепления не разрешается дуэлью входного теста
   const li = liveInfo();
   const done = room.status === "closed"
     || li.lifecycle === "completed"
@@ -3285,7 +3296,7 @@ let reinforcementSaveBusy = false;
 function manageReinforcementSave() {
   const room = local.room;
   const run = room?.lesson;
-  if (!run?.reinforcementStarted || run.reinforcementResult || reinforcementSaveBusy) return;
+  if (!run?.reinforcementStarted || run.reinforcementResult || run.reinforcementSaved || reinforcementSaveBusy) return;
   if (role() !== "host" || !local.keysReady) return;
   if (room.liveState !== "completed") return;
   // локально загруженный тест обязан совпадать с тестом комнаты — иначе снимок был бы от НЕГОГО теста
@@ -4132,14 +4143,14 @@ function buildView() {
 function buildBaseView() {
   // Проектор рисуется всё тем же buildView: разбор через локальную метку.
   const rawRoute = decodeURIComponent((State.routeParam || ""));
-  if (rawRoute.split("/")[1] === "screen") return local.room?.mode === "battle" ? battleView("screen") : screenView();
+  if (rawRoute.split("/")[1] === "screen") return showsBattle(local.room) ? battleView("screen") : screenView();
   const state = connState();
   if (state === CONN.ERROR) return connectionErrorPanel(local.errors.room || local.errors.own);
   if (local.removed) return removedPanel();
   const current = role();
   if (!current || state === CONN.CONNECTING) return connectingPanel(local.code || rawRoute.split("/")[0].toUpperCase() || "—");
   // Комната в режиме «Командная битва»: свои виды для ведущего, наблюдателя и участников.
-  if (local.room?.mode === "battle") {
+  if (showsBattle(local.room)) {
     if (current === "host") return battleView("host");
     if (current === "observer") return battleView("screen");
     return battleView("player");

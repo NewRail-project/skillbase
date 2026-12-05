@@ -46,7 +46,8 @@ globalThis.__FB = {
     return {
       set: (ref, data) => ops.push(["set", ref.path, clone(data)]),
       update: (ref, patch) => ops.push(["update", ref.path, clone(patch)]),
-      commit: async () => { for (const [k, path, data] of ops) { writes.push([k, path]); store.set(path, k === "set" ? data : { ...(store.get(path) || {}), ...data }); } }
+      delete: (ref) => ops.push(["delete", ref.path]),
+      commit: async () => { for (const [k, path, data] of ops) { writes.push([k, path]); if (k === "delete") store.delete(path); else store.set(path, k === "set" ? data : { ...(store.get(path) || {}), ...data }); } }
     };
   },
   runTransaction: async (_db, fn) => {
@@ -729,4 +730,105 @@ test("старые сценарии с ownerId/creatorId видны своей �
   } finally {
     globalThis.__SB.profile = prev;
   }
+});
+
+// ---- Закрепление в той же комнате: объём, повторные нажатия, смена теста ----
+
+const Q1 = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
+const reinforcePlan = () => normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q1] } });
+
+test("закрепление: очистка большого объёма идёт пакетами, ничего не остаётся и баллы обнулены", async () => {
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
+  store.set("roomHistory/" + R, { code: R, entry: true });
+  for (let p = 0; p < 3; p++) {
+    store.set(`rooms/${R}/players/p${p}`, { uid: `p${p}`, name: `Игрок ${p}` });
+    store.set(`rooms/${R}/scores/p${p}`, { uid: `p${p}`, name: `Игрок ${p}`, score: 50, max: 80, correctCount: 6, streak: 2, bestStreak: 4, trail: "++" });
+    for (let a = 0; a < 250; a++) store.set(`rooms/${R}/players/p${p}/answers/${a}`, { answer: 1 });
+  }
+  writes.length = 0;
+  await lesson.startReinforcementRoom({ entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile });
+  assert.deepEqual([...store.keys()].filter((k) => /\/answers\//.test(k)), [], "ни одного старого ответа");
+  for (let p = 0; p < 3; p++) {
+    const s = store.get(`rooms/${R}/scores/p${p}`);
+    assert.deepEqual([s.score, s.max, s.correctCount, s.streak, s.bestStreak, s.trail], [0, 0, 0, 0, 0, ""]);
+    assert.equal(s.name, `Игрок ${p}`, "имя в таблице сохранено");
+  }
+  const deletes = writes.filter(([k]) => k === "delete").length;
+  assert.equal(deletes, 750);
+  assert.ok(store.get(`rooms/${R}`).lesson.reinforcementStarted, "комната переведена на закрепление");
+});
+
+test("закрепление: быстрые повторные нажатия не дают двойного запуска, а ответы нового теста не стираются", async () => {
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
+  store.set("roomHistory/" + R, { code: R, entry: true });
+  store.set(`rooms/${R}/players/u1`, { uid: "u1", name: "И" });
+  store.set(`rooms/${R}/players/u1/answers/0`, { answer: 1 });
+  const args = { entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile };
+  const results = await Promise.all([lesson.startReinforcementRoom(args), lesson.startReinforcementRoom(args), lesson.startReinforcementRoom(args)]);
+  assert.deepEqual(results, [R, R, R]);
+  const ns = store.get(`rooms/${R}`).revealNs;
+  assert.ok(ns, "пространство раскрытий задано");
+  // Участник уже отвечает на вопрос НОВОГО теста; повторное нажатие позже ничего не стирает.
+  store.set(`rooms/${R}/players/u1/answers/${ns}_0`, { answer: 0, fresh: true });
+  await lesson.startReinforcementRoom(args);
+  assert.equal(store.get(`rooms/${R}/players/u1/answers/${ns}_0`)?.fresh, true, "ответ нового теста сохранён");
+  assert.equal(store.get(`rooms/${R}`).revealNs, ns, "пространство раскрытий не меняется при повторе");
+});
+
+test("закрепление: без ранее сохранённой истории входного теста — отказ и ответы не тронуты", async () => {
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
+  store.set(`rooms/${R}/players/u1`, { uid: "u1", name: "И" });
+  store.set(`rooms/${R}/players/u1/answers/0`, { answer: 1 });
+  await assert.rejects(lesson.startReinforcementRoom({ entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile }), /ещё не сохранены/);
+  assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "ответы входного теста не удалены до сохранения его истории");
+});
+
+// ---- Результат закрепления: приватность и попадание в отчёт ----
+
+const reinforcementSnapshot = () => ({
+  code: R, testTitle: "Закрепление",
+  participants: [{ uid: "u1", name: "Иван" }],
+  studentsDetail: [{ uid: "u1", name: "Иван", status: "graded", correctCount: 9, total: 10, answered: 10 }]
+});
+
+test("результат закрепления: в закрытом документе, в комнате только отметка; повтор — exists", async () => {
+  seedRoom("reinforcement", { planId: "P9", reinforcementStarted: 5 });
+  const snapshot = reinforcementSnapshot();
+  assert.deepEqual(await lesson.saveReinforcementResult(R, snapshot), { saved: true });
+  const doc = store.get(`testKeys/lessonreinf__${R}`);
+  assert.equal(doc.orgId, "o1");
+  assert.equal(doc.authorId, "captain1", "поля соответствуют правилу create testKeys");
+  assert.equal(doc.snapshot.studentsDetail[0].name, "Иван");
+  const run = store.get(`rooms/${R}`).lesson;
+  assert.equal(run.reinforcementSaved, true);
+  assert.ok(!("reinforcementResult" in run), "ответы студентов не лежат в документе комнаты, который читает любой вошедший");
+  assert.deepEqual(await lesson.saveReinforcementResult(R, snapshot), { saved: false, reason: "exists" });
+  assert.deepEqual((await lesson.loadReinforcementResult(R)).studentsDetail.map((d) => d.uid), ["u1"]);
+});
+
+test("результат закрепления: не начато — не сохраняется; старый формат (в комнате) читается", async () => {
+  seedRoom("practical");
+  assert.deepEqual(await lesson.saveReinforcementResult(R, reinforcementSnapshot()), { saved: false, reason: "not-started" });
+  assert.equal(await lesson.loadReinforcementResult(R), null);
+  seedRoom("reinforcement", { reinforcementStarted: 5, reinforcementResult: reinforcementSnapshot() });
+  assert.equal((await lesson.loadReinforcementResult(R)).testTitle, "Закрепление", "занятия, сохранённые раньше, не теряются");
+  assert.deepEqual(await lesson.saveReinforcementResult(R, reinforcementSnapshot()), { saved: false, reason: "exists" });
+});
+
+test("автосохранение истории включает результат закрепления (иначе неизменяемая история его потеряла бы)", async () => {
+  const p = reinforcePlan();
+  const run = { ...newRun(p, { id: R, nowMs: 1 }), planId: "P9", stage: "report", reinforcementStarted: 5, reinforcementSaved: true,
+    done: { material: 1, entry_test: 1, battle: 1, practical: 1, reinforcement: 1 } };
+  store.set(`rooms/${R}`, { code: R, hostId: "captain1", orgId: "o1", lesson: run });
+  store.set(`roomHistory/${R}`, { code: R, testTitle: "Входной", participants: [{ uid: "u1", name: "Иван" }], studentsDetail: [{ uid: "u1", name: "Иван", status: "graded", correctCount: 7, total: 10, answered: 10 }] });
+  store.set(`testKeys/lessonreinf__${R}`, { kind: "reinforcementResult", code: R, orgId: "o1", authorId: "captain1", snapshot: reinforcementSnapshot() });
+  const res = await lesson.ensureLessonHistorySaved({ code: R });
+  assert.equal(res.saved, true);
+  const report = store.get(`lessonHistory/${R}`).report;
+  assert.equal(report.summary.reinforcement.available, true, "закрепление есть в итогах");
+  assert.equal(report.summary.reinforcement.participants, 1);
+  const person = report.people.find((x) => x.uid === "u1");
+  assert.equal(person.reinforcement.available, true);
+  assert.equal(person.reinforcement.percent, 90);
+  assert.ok(!report.notes.some((n) => /Закрепление не проведено/.test(n)), "нет ложной пометки «закрепление не проведено»");
 });
