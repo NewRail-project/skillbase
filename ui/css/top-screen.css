@@ -16,7 +16,9 @@
   --ts-chrome: 10.5rem; /* шапка + нижняя панель */
   position: fixed;
   inset: 0;
-  z-index: 950;
+  /* Выше бокового меню (z-index 1000) и его кнопки: на доске и проекторе
+     меню не должно закрывать название, аватары и таймер. */
+  z-index: 1100;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: clamp(.5rem, 1.6vh, 1.25rem);
@@ -126,3 +128,36 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .top-row { transition: none; } }
+
+/* ---------- Таймер вопроса ----------
+   Тот же компонент и те же анимации, что у таймера Battle (battle.css: кольцо,
+   тик цифр, цвета warn/crit), только в палитре экрана ТОПа. Блок скрыт, когда
+   времени нет. Высота шапки с таймером добавляется к --ts-chrome, чтобы
+   шрифт списка по-прежнему считался от реальной высоты и список не обрезался. */
+.top-screen { --ts-timer: clamp(3.6rem, 9vh, 6rem); }
+.top-screen[data-timer="on"] { --ts-chrome: calc(10.5rem + max(0rem, var(--ts-timer) - 2.8rem)); }
+.top-screen[data-timer="on"] .top-screen-head,
+.top-screen[data-timer="on"] .top-screen-meta { align-items: center; }
+.top-screen-timer { flex: none; }
+.top-screen .bs-timer {
+  --bs-timer-ring: var(--ts-gold);
+  --bs-timer-line: var(--ts-line);
+  --bs-timer-bg: var(--ts-bg);
+  --bs-timer-ink: var(--ts-text);
+  --bs-timer-warn: #F5A25B;
+  --bs-timer-crit: #FF8A7A;
+  width: var(--ts-timer);
+  font-size: calc(var(--ts-timer) * .22);
+}
+@media (max-width: 520px) {
+  .top-screen { --ts-timer: 3.4rem; }
+  /* На узком экране название и таймер важнее подписи «Рейтинг»; название может
+     занять две строки (высоту шапки всё равно задаёт кольцо таймера). */
+  .top-screen[data-timer="on"] .top-screen-status { display: none; }
+  .top-screen[data-timer="on"] .top-screen-code { font-size: .8rem; letter-spacing: .02em; }
+  .top-screen[data-timer="on"] .top-screen-title {
+    white-space: normal; overflow: hidden; text-overflow: clip;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    font-size: clamp(.95rem, 4.2vw, 1.25rem); line-height: 1.15;
+  }
+}

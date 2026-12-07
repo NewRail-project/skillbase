@@ -76,6 +76,8 @@ import { listMyTests } from "../../core/editor.js";
 import { mountBattle, disposeBattle } from "./battle-room.js";
 import { lessonOverride, lessonShell, disposeLesson, setLessonPlayersGetter } from "./lesson-room.js";
 import { createTopBoard } from "../components/top-board.js";
+import { createBattleTimer } from "../components/battle-timer.js";
+import { topTimerState } from "../../core/top-timer.js";
 import { loadBattleSet } from "../../core/battle-set-store.js";
 import { shouldReloadTest, reloadOutcome, reinforcementActive, showsBattle } from "../../core/test-reload.js";
 import {
@@ -114,6 +116,8 @@ let lastReactionSig = null;
 let journalOpen = false;     // раскрыт ли журнал пары (переживает перерисовку вида)
 let liveTrainNode = null;   // паровоз живёт между перерисовками: движение плавное
 let topBoard = null;      // полный ТОП режима просмотра: живёт между перерисовками вида
+let topTimer = null;      // таймер вопроса на экране ТОПа — общий компонент таймера Battle
+let topTimerBox = null;   // контейнер таймера в шапке (скрыт, когда времени нет)
 const ratingNodes = new Map(); // рейтинг живёт между перерисовками вида: карточки не пересоздаются
 let finalDock = null;     // единый итоговый экран с вкладками: обновляется на месте
 let finalDockSig = "";
@@ -195,6 +199,8 @@ function reset() {
   lastReactionSig = null;
   ratingNodes.clear();
   topBoard = null;
+  topTimer = null;
+  topTimerBox = null;
   if (liveTrainNode) liveTrainNode.destroy();
   liveTrainNode = null;
   journalOpen = false;
@@ -992,6 +998,7 @@ export default async function RoomPage() {
     onStateUpdate(page, isScreen);
     scheduleRender(page);
     updateLiveTexts();
+    if (isScreen) updateScreenTimer();
     hostAutoDuties();
   }, 500);
 
@@ -3045,18 +3052,43 @@ function screenView() {
   const code = room?.code || local.code || "";
   const finishedRoom = room?.status === "closed" || liveInfo().lifecycle === "completed";
   if (!topBoard) topBoard = createTopBoard({ avatar: avatarChip });
+  // Таймер — тот же компонент, что в Battle; время берётся из состояния комнаты
+  // и серверных часов, поэтому у всех, кто открыл ТОП, остаток одинаковый.
+  // Компонент живёт между перерисовками вида (звук окончания не повторяется).
+  if (!topTimer) topTimer = createBattleTimer({ now: serverNowMs, className: "bs-timer top-timer" });
+  topTimerBox = h("div", { class: "top-screen-timer", hidden: "hidden" }, topTimer.el);
   const wrap = h("div", { class: "room-view room-screen-view top-screen" },
     h("div", { class: "top-screen-head" },
       h("h1", { class: "top-screen-title" }, room?.testTitle || "Комната"),
       h("div", { class: "top-screen-meta" },
         h("span", { class: "top-screen-status" }, finishedRoom ? "Итоги" : "Рейтинг"),
-        h("span", { class: "top-screen-code" }, code))),
+        h("span", { class: "top-screen-code" }, code),
+        topTimerBox)),
     h("div", { class: "top-screen-board", "data-screen-board": "1" }, topBoard.el),
     h("div", { class: "top-screen-foot" },
       h("a", { class: "top-screen-back", href: `#room/${code}` }, "Вернуться")));
   syncBoardFrame();
   topBoard.update(ratingSource());
+  updateScreenTimer();
   return wrap;
+}
+
+// Таймер экрана ТОПа: вопрос открыт — обратный отсчёт Battle-таймера, иначе
+// блок скрыт. Вызывается тикером (500 мс) и при построении вида; повторные вызовы
+// дёшевы (компонент перерисовывает только смену секунды/кольца/цвета).
+function updateScreenTimer() {
+  if (!topTimer || !topTimerBox) return;
+  const li = liveInfo();
+  const state = topTimerState({
+    auto: li.auto, plan: li.plan, phase: li.phase, position: li.position,
+    room: local.room, receivedMs: local.receivedMs,
+    durationMs: li.auto ? 0 : questionTotalMs(), nowMs: serverNowMs()
+  });
+  const visible = Boolean(state);
+  if (topTimerBox.hidden === visible) topTimerBox.hidden = !visible;
+  const screen = topTimerBox.closest ? topTimerBox.closest(".top-screen") : null;
+  if (screen) screen.setAttribute("data-timer", visible ? "on" : "off");
+  topTimer.update(state ? { round: state.round, status: state.status } : { round: null });
 }
 
 // ---------- Автономный режим: рейтинг и виды ----------
