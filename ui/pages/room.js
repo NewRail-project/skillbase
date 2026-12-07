@@ -14,13 +14,14 @@ import {
   subscribeDuels, ensureDuelsDoc, updateDuelsDoc, saveDuelAnswer, readDuelAnswers,
   saveRoomHistory
 } from "../../core/rooms.js";
-import { ensureLessonHistorySaved, saveReinforcementResult } from "../../core/lesson-store.js";
+import { ensureLessonHistorySaved, saveReinforcementResult, revealBlitzQuestion } from "../../core/lesson-store.js";
 import { buildRoomHistorySnapshot } from "../../core/room-history.js";
 import {
   tieGroups, buildDuelsDoc, withGroup, applyDuelPlaces, duelGroupsChanged,
   pendingUidsFor, openDuelRound, applyRound, stopGroup, settleGroup,
   validateDecision, applyDecision
 } from "../../core/duel-logic.js";
+import { teamScoreBoard, blitzSummary } from "../../core/reinforcement-blitz.js";
 import { isCorrect, normalizeKeys } from "../../core/scoring.js";
 import {
   questionTimeMs, answeredCount, myAnswerVerdict, buildJoinUrl, computeScores,
@@ -256,7 +257,10 @@ function reset() {
     errors: {},            // room / own / players — ошибки подписок
     duels: null,           // rooms/{code}/duels/final — состояние дуэлей за места
     offsetMs: 0,           // смещение часов устройства до сервера
-    clockReady: false
+    clockReady: false,
+    blitz: { a: null, b: null }, // раздельный режим: данные blitz/{teamId}
+    blitzReveals: { a: {}, b: {} }, // раздельный режим: раскрываемые вопросы
+    teamQuestions: { a: [], b: [] } // раздельный режим: вопросы команд
   };
 }
 reset();
@@ -282,7 +286,31 @@ function applyReveals() {
     }
     out[key] = item.data;
   });
-  local.reveals = out;
+  if (separateMode()) {
+    const aRev = {}, bRev = {};
+    const aList = local.blitz.a?.reveals || {};
+    const bList = local.blitz.b?.reveals || {};
+    Object.keys(aList).forEach(k => { aRev[k] = aList[k]; });
+    Object.keys(bList).forEach(k => { bRev[k] = bList[k]; });
+    local.blitzReveals = { a: aRev, b: bRev };
+    const r = role();
+    if (r === "player") {
+      const t = teamIdOf(State.user?.uid) || "a";
+      local.reveals = t === "b" ? bRev : aRev;
+    } else {
+      // ведущий / наблюдатель: позиция присутствует только если раскрыта в ОБЕИХ командах
+      const commonRev = {};
+      const allPos = new Set([...Object.keys(aRev), ...Object.keys(bRev)]);
+      allPos.forEach(p => {
+        if (aRev[p] && bRev[p]) {
+          commonRev[p] = aRev[p]; // берем reveal любой из команд
+        }
+      });
+      local.reveals = commonRev;
+    }
+  } else {
+    local.reveals = out;
+  }
 }
 
 // Пока тест/ключи нового testId не загружены, ничего не помечаем загруженным.
@@ -293,6 +321,52 @@ async function reloadTestForRoom() {
   const room = local.room;
   const tid = room?.testId;
   if (!room || !shouldReloadTest({ testId: tid, loadedTestId, busy: testReloadBusy, lastFailedAt: lastTestReloadFailedAt, now: Date.now() })) return;
+  if (separateMode()) {
+    const r = role();
+    const myTeam = teamIdOf(State.user?.uid);
+    const hostOrObserver = r === "host" || r === "observer";
+    // Участник читает только свой документ blitz: пока его нет, вопросы
+    // не отдаём. Ведущий и наблюдатель ждут оба документа.
+    const myTeamReady = r === "player"
+      ? Boolean(local.blitz[myTeam]?.questions)
+      : Boolean(local.blitz.a?.questions) && Boolean(local.blitz.b?.questions);
+    if (!myTeamReady) {
+      // Пока документы blitz не загружены — выходим и повторим на следующем
+      // снимке (снапшот вызывает reloadTestForRoom сам).
+      return;
+    }
+
+    testReloadBusy = true;
+    try {
+      const questionsA = local.blitz.a?.questions || [];
+      const questionsB = local.blitz.b?.questions || [];
+      // Набор чужой команды в local участника не попадает: он вообще не
+      // запрашивается (подписка идёт только на свой документ).
+      local.teamQuestions = hostOrObserver ? { a: questionsA, b: questionsB } : { a: myTeam === "a" ? questionsA : [], b: myTeam === "b" ? questionsB : [] };
+      // Участник получает ТОЛЬКО свой набор; у ведущего/наблюдателя в
+      // local.test лежит набор A — это заглушка для отчёта, вопрос они
+      // берут из local.teamQuestions по команде.
+      local.test = { id: tid, questions: r === "player" ? (local.teamQuestions[myTeam] || []) : questionsA };
+
+      if (r === "host") {
+        // Ключи раздельного формата лежат в том же закрытом testKeys,
+        // но в виде { teamSets: { a, b } } — общий набор ключей не подходит.
+        const keys = await loadKeys(tid);
+        if (local.room?.testId !== tid) return;
+        local.keys = keys;
+        local.keysReady = true;
+      }
+      loadedTestId = tid;
+      lastTestReloadFailedAt = 0;
+    } catch (err) {
+      console.error("Раздельный тест комнаты:", err);
+      lastTestReloadFailedAt = Date.now();
+    } finally {
+      testReloadBusy = false;
+    }
+    return;
+  }
+
   testReloadBusy = true;
   const wasHost = role() === "host";
   if (wasHost) local.keysReady = false;
@@ -412,6 +486,26 @@ function publishCounter() {
   }).catch(err => console.error("playersCount:", err));
 }
 
+function separateMode() {
+  return local.room?.lesson?.reinforcementFormat === "separate";
+}
+
+function teamIdOf(uid) {
+  const p = local.players?.find(item => item.uid === uid);
+  return p?.reinfTeamId || "";
+}
+
+function teamsFromPlayers() {
+  const a = [], b = [];
+  (local.players || []).forEach(p => {
+    if (roleOfPlayer(p) === ROLE_OBSERVER) return;
+    const tid = p.reinfTeamId;
+    if (tid === "a") a.push(p.uid);
+    else if (tid === "b") b.push(p.uid);
+  });
+  return { a, b };
+}
+
 function role() {
   if (!local.room) return null;
   const uid = State.user?.uid;
@@ -479,9 +573,15 @@ function liveInfo() {
 
 // Вопрос теста для позиции (в автономном режиме порядок может быть
 // случайным: order[позиция] → индекс вопроса).
-function questionFor(position) {
+function questionFor(position, team = null) {
+  const room = local.room;
+  const idx = isAutoRoom(room) ? questionIndexAt(room, Number(position)) : Number(position);
+  if (separateMode()) {
+    const t = team || teamIdOf(State.user?.uid) || "a";
+    const list = local.teamQuestions?.[t] || [];
+    return list[idx] || null;
+  }
   const questions = local.test?.questions || [];
-  const idx = isAutoRoom(local.room) ? questionIndexAt(local.room, Number(position)) : Number(position);
   return questions[idx] || null;
 }
 
@@ -869,6 +969,7 @@ export default async function RoomPage() {
         if (reinforcementActive(local.room) && local.duels) local.duels = null;
         local.roomLoaded = true;
         applyReveals();
+        syncBlitzSubs();
         void reloadTestForRoom();
       }
       local.receivedMs = Date.now();
@@ -879,6 +980,7 @@ export default async function RoomPage() {
       local.players = players;
       local.playersLoaded = true;
       clearError("players");
+      syncBlitzSubs();
       loadProfiles().then(changed => { if (changed) wake(); })
         .catch(err => console.error(err));
       wake();
@@ -940,6 +1042,62 @@ export default async function RoomPage() {
     },
     error => { setError("reveals", error); }
   ));
+
+  // Раздельный формат закрепления: вопросы и раскрытия команд лежат в
+  // rooms/{code}/blitz/{teamId}. Правила дают читать ведущему и наблюдателю
+  // оба документа, участнику — только свой, поэтому подписка ставится по
+  // роли и команде, а не на всю коллекцию (иначе чужой документ дал бы
+  // permission-denied). Подписка пересобирается, когда подгрузилась комната
+  // (формат) или список участников (команда).
+  let blitzUnsubs = [];
+  let blitzSubscribedFor = "";
+  function dropBlitzSubs() {
+    blitzUnsubs.forEach(stop => { try { stop(); } catch { /* уже отписаны */ } });
+    blitzUnsubs = [];
+  }
+  function syncBlitzSubs() {
+    const room = local.room;
+    if (!room || !separateMode()) {
+      if (blitzSubscribedFor !== "") {
+        dropBlitzSubs();
+        blitzSubscribedFor = "";
+        local.blitz = { a: null, b: null };
+      }
+      return;
+    }
+    const r = role();
+    const team = teamIdOf(State.user?.uid);
+    // Для участника ключ включает команду: смена команды переподписывает.
+    const key = r === "player" ? `player:${team}` : String(r || "");
+    if (key === blitzSubscribedFor) return;
+    dropBlitzSubs();
+    local.blitz = { a: null, b: null };
+    const watch = team => {
+      blitzUnsubs.push(onSnapshot(
+        doc(db, "rooms", code, "blitz", team),
+        snap => {
+          if (local.code !== code) return;
+          local.blitz[team] = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+          applyReveals();
+          clearError("blitz");
+          // Данные команды — источник вопросов раздельного формата:
+          // без них reloadTestForRoom не должен помечать тест загруженным.
+          void reloadTestForRoom();
+          wake();
+        },
+        error => { if (local.code === code) setError("blitz", error); }
+      ));
+    };
+    if (r === "player") {
+      // Участник читает только свой документ: без известной команды
+      // подписываться нельзя — чужой набор вопросов недоступен по правилам.
+      if (team) watch(team);
+    } else {
+      watch("a");
+      watch("b");
+    }
+    blitzSubscribedFor = key;
+  }
 
   // Реакции: свои шлём кнопками, чужие показываем всплывающими эмодзи.
   unsubs.push(subscribeReactions(
@@ -1033,7 +1191,13 @@ function scoreSignature(plan, nowMs) {
   const finished = finishedPositions(plan, nowMs).length;
   const answers = (local.players || [])
     .map(p => `${p.uid}:${Object.keys(p.answers || {}).length}`).sort().join(",");
-  return `${finished}|${answers}|${local.scores.length}`;
+  // В раздельном формате раскрытия идут по двум документам blitz: без их
+  // счётчика сигнатура не менялась бы после закрытия вопроса у второй
+  // команды и досрочный пересчёт очков не запускался.
+  const revealed = separateMode()
+    ? `|${Object.keys(local.blitzReveals?.a || {}).length},${Object.keys(local.blitzReveals?.b || {}).length}`
+    : "";
+  return `${finished}|${answers}|${local.scores.length}${revealed}`;
 }
 
 async function hostAutoDuties() {
@@ -1052,15 +1216,26 @@ async function hostAutoDuties() {
 
   dutyBusy = true;
   try {
-    const keysByPos = keysByPosition(local.keys, room);
-    for (const position of todo) {
-      await revealAutoQuestion({ code: local.code, position, keysByPos, revealNs: local.room?.revealNs || "" });
+    const separate = separateMode();
+    const board = [];
+    if (separate) {
+      for (const team of ["a", "b"]) {
+        const keysByPos = keysByPosition(local.keys, room, team);
+        for (const position of todo) {
+          await revealBlitzQuestion({ code: local.code, team, position, key: keysByPos[position] });
+        }
+        const members = local.players.filter(p => teamIdOf(p.uid) === team);
+        const speed = room.speedBonus === false ? null : { qDurationSec: plan.questionSec, qStarts: autoQStarts(plan) };
+        board.push(...computeScores(members, keysByPos, finishedPositions(plan, nowMs), speed));
+      }
+    } else {
+      const keysByPos = keysByPosition(local.keys, room);
+      for (const position of todo) {
+        await revealAutoQuestion({ code: local.code, position, keysByPos, revealNs: local.room?.revealNs || "" });
+      }
+      const speed = room.speedBonus === false ? null : { qDurationSec: plan.questionSec, qStarts: autoQStarts(plan) };
+      board.push(...computeScores(local.players, keysByPos, finishedPositions(plan, nowMs), speed));
     }
-    // Очки пересчитываются с нуля по всем завершённым вопросам.
-    const speed = room.speedBonus === false
-      ? null
-      : { qDurationSec: plan.questionSec, qStarts: autoQStarts(plan) };
-    const board = computeScores(local.players, keysByPos, finishedPositions(plan, nowMs), speed);
     const changed = changedScores(local.scores, board);
     if (changed.length) await writeScoreBoard({ code: local.code, board: changed });
     lastScoreSig = sig;
@@ -3132,6 +3307,99 @@ function buildRatingPanel({ title, limit }) {
       topModeLink()));
 }
 
+// Командный счёт закрепления: читаются только подписанные документы
+// scores/{uid} (очки всех в комнате) и состав команд из players/{uid}.
+// Ключи ответов и тексты вопросов сюда не попадают — панель видят все роли.
+function blitzBoardView() {
+  const room = local.room;
+  if (!room?.lesson?.reinforcementStarted) return null;
+  const teams = teamsFromPlayers();
+  if (!teams.a.length && !teams.b.length) return null; // состав не сформирован
+  const board = teamScoreBoard({ rows: local.scores || [], teams });
+  const total = Number(room.questionCount) || 0;
+  const r = role();
+  const myTeam = r === "player" ? (teamIdOf(State.user?.uid) || "") : "";
+  // В раздельном формате вопрос считается закрытым только когда его
+  // раскрыли обе команды, иначе команда с меньшим набором «уперлась» бы
+  // в чужое раскрытие и прогресс расходился бы.
+  const revealed = separateMode()
+    ? Math.min(Object.keys(local.blitzReveals?.a || {}).length, Object.keys(local.blitzReveals?.b || {}).length)
+    : Object.keys(local.reveals || {}).length;
+  const col = (team, stats) => h("div", {
+    class: "blitz-team" + (myTeam && myTeam === team ? " blitz-team-mine" : ""),
+    "data-blitz-team": team
+  },
+  h("div", { class: "blitz-team-name" }, team === "a" ? "Команда A" : "Команда B"),
+  h("div", { class: "blitz-team-score" }, String(stats.score)),
+  h("div", { class: "blitz-team-meta" }, `${stats.correct} верных · ${stats.members.length} чел.`));
+  const li = liveInfo();
+  const done = li.lifecycle === "completed" || li.lifecycle === "closed";
+  const status = board.tie ? "Ничья"
+    : board.winner === "a" ? "Впереди команда A" : "Впереди команда B";
+  const section = h("section", { class: "panel blitz-board", "data-blitz-board": "1" },
+    h("div", { class: "panel-head" },
+      h("h2", {}, "Командный счёт"),
+      h("span", { class: "badge badge-neutral" }, `${revealed} из ${total} вопросов`)),
+    h("div", { class: "panel-body blitz-teams" }, col("a", board.a), col("b", board.b)),
+    h("div", { class: "panel-body" },
+      h("p", { class: "muted blitz-status", "data-blitz-winner": board.winner || (board.tie ? "tie" : "") }, status),
+      myTeam ? h("p", { class: "muted" }, "Ваша команда: ", h("b", {}, myTeam === "a" ? "A" : "B")) : null));
+  if (!done || r !== "host") return section;
+  const summary = blitzSummaryView();
+  if (!summary) return section;
+  const wrap = document.createDocumentFragment();
+  wrap.appendChild(section);
+  wrap.appendChild(summary);
+  return wrap;
+}
+
+// Итог блица для ведущего: собирается из тех же ключей и расписания, что и
+// подсчёт очков, поэтому совпадает с таблицей. Возвращает агрегаты — без
+// текстов вопросов и без правильных ответов.
+function hostBlitzSummary() {
+  const room = local.room;
+  if (!room?.lesson?.reinforcementStarted || !local.keysReady) return null;
+  const teams = teamsFromPlayers();
+  if (!teams.a.length && !teams.b.length) return null;
+  const plan = autoPlan(room);
+  const speed = room.speedBonus === false ? null : { qDurationSec: plan.questionSec, qStarts: autoQStarts(plan) };
+  const opened = finishedPositions(plan, serverNowMs());
+  const rows = [];
+  if (separateMode()) {
+    // По команде — со своим набором ключей: общий набор дал бы каждой
+    // команде очки за вопросы, которые она не задавала.
+    for (const team of ["a", "b"]) {
+      const keysByPos = keysByPosition(local.keys, room, team);
+      const members = (local.players || []).filter(p => teamIdOf(p.uid) === team);
+      rows.push(...computeScores(members, keysByPos, opened, speed));
+    }
+  } else {
+    rows.push(...computeScores(local.players || [], keysByPosition(local.keys, room), opened, speed));
+  }
+  return blitzSummary({
+    rows, teams,
+    questionCount: Number(room.questionCount) || 0,
+    format: separateMode() ? "separate" : "common",
+    algorithm: room.lesson?.reinforcementAlgorithm || ""
+  });
+}
+
+function blitzSummaryView() {
+  const summary = hostBlitzSummary();
+  if (!summary) return null;
+  const teamLine = (label, stats) => h("li", {},
+    h("b", {}, `${label}: `), `${stats.score} очков, ${stats.correct} верных, ${stats.members.length} чел.`);
+  return h("section", { class: "panel blitz-summary", "data-blitz-summary": "1" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Итог закрепления")),
+    h("div", { class: "panel-body" },
+      h("ul", { class: "blitz-summary-teams" },
+        teamLine("Команда A", summary.teams.a),
+        teamLine("Команда B", summary.teams.b)),
+      h("p", { class: "muted" }, summary.tie ? "Ничья"
+        : `Победа команды ${summary.winner === "a" ? "A" : "B"} (разница ${summary.winner ? Math.abs(summary.teams.a.score - summary.teams.b.score) : 0} очков)`),
+      h("p", { class: "muted" }, `Вопросов: ${summary.questionCount}`)));
+}
+
 function progressPanel(li, room) {
   const total = room.questionCount || 0;
   const finished = li.lifecycle === "completed" || li.lifecycle === "closed";
@@ -3145,7 +3413,7 @@ function progressPanel(li, room) {
   const riders = finished ? ratingSource().slice(0, 3).map(r => r.name || "") : [];
   liveTrainNode.update({ position: li.position || 0, total, finished, riders });
   const topicLine = finalMeta.topic || finalMeta.subject;
-  return h("section", { class: "panel live-progress room-topic" },
+  const progressSection = h("section", { class: "panel live-progress room-topic" },
     topicLine
       ? h("div", { class: "panel-body" },
           finalMeta.subject && finalMeta.topic ? h("div", { class: "eyebrow" }, finalMeta.subject) : null,
@@ -3161,6 +3429,13 @@ function progressPanel(li, room) {
     li.lifecycle === "in_progress"
       ? h("div", { class: "live-bar", "aria-hidden": "true" }, h("div", { class: "live-bar-fill", "data-live-bar": "1" }))
       : null);
+  // Командный счёт и итог закрепления — следом за прогрессом, во всех ролях.
+  const board = blitzBoardView();
+  if (!board) return progressSection;
+  const stack = document.createDocumentFragment();
+  stack.appendChild(progressSection);
+  stack.appendChild(board);
+  return stack;
 }
 
 function peopleChips(kind, emptyText) {
@@ -3196,6 +3471,35 @@ function liveReportInput() {
     return { ...raw, durations };
   });
   return { players, keysByPos, questions, positions };
+}
+
+function liveReportSegments() {
+  const room = local.room;
+  const li = liveInfo();
+  const plan = li.plan;
+  const starts = plan ? autoQStarts(plan) : qStartsMs(room);
+
+  const playersByTeam = (team) => (local.players || []).filter(p => teamIdOf(p.uid) === team).map(raw => {
+    const times = normalizePlayerTimes(raw).times || {};
+    const durations = {};
+    for (const qid of Object.keys(times)) {
+      const start = starts[qid] ?? toMs(raw.shown?.[qid]);
+      if (typeof times[qid] === "number" && start) durations[qid] = Math.max(0, times[qid] - start);
+    }
+    return { ...raw, durations };
+  });
+
+  return ["a", "b"].map(team => {
+    const keysByPos = keysByPosition(local.keys, room, team);
+    const questions = keysByPos.map((_, position) =>
+      questionFor(position, team) || null);
+    return {
+      team,
+      players: playersByTeam(team),
+      keysByPos,
+      questions
+    };
+  });
 }
 
 // ---------- Единый итоговый экран Live с вкладками ----------
@@ -3274,6 +3578,10 @@ function finalDockNode() {
 function finalData() {
   const input = liveReportInput();
   const grades = gradeRoster(input);
+  if (separateMode()) {
+    const segs = liveReportSegments();
+    return { input, grades, report: buildLiveReport({ segments: segs }) };
+  }
   return { input, grades, report: buildLiveReport(input) };
 }
 
@@ -3341,6 +3649,8 @@ function manageReinforcementSave() {
       keysByPos: input.keysByPos, questions: input.questions, positions: input.positions,
       grades, report, meta: finalMeta
     });
+    const blitzSummaryData = hostBlitzSummary();
+    if (blitzSummaryData) snapshot.blitz = blitzSummaryData;
     await saveReinforcementResult(local.code, snapshot);
   })().catch(err => console.error("История закрепления:", err))
     .finally(() => { reinforcementSaveBusy = false; });
@@ -3725,6 +4035,10 @@ function autoPlayerView() {
   wrap.appendChild(playerHead(room, "вы участник"));
 
   if (li.lifecycle === "waiting") {
+    if (separateMode() && !teamIdOf(State.user?.uid)) {
+      wrap.appendChild(waitPanel("Вы не распределены в команду. Обратитесь к преподавателю."));
+      return wrap;
+    }
     wrap.appendChild(lobbyPanel(room, "player"));
     const m = materialButton();
     if (m) wrap.appendChild(m);
@@ -3733,10 +4047,18 @@ function autoPlayerView() {
   // Часы ещё не сверены с сервером: короткое ожидание, чтобы не показать
   // не тот вопрос из-за неточных часов устройства.
   if (li.lifecycle === "in_progress" && !local.clockReady) {
+    if (separateMode() && !teamIdOf(State.user?.uid)) {
+      wrap.appendChild(waitPanel("Вы не распределены в команду. Обратитесь к преподавателю."));
+      return wrap;
+    }
     wrap.appendChild(waitPanel("Синхронизируем время с сервером…"));
     return wrap;
   }
   if (li.lifecycle === "in_progress") {
+    if (separateMode() && !teamIdOf(State.user?.uid)) {
+      wrap.appendChild(waitPanel("Вы не распределены в команду. Обратитесь к преподавателю."));
+      return wrap;
+    }
     const question = questionFor(li.position);
     const my = me?.answers?.[li.qid];
     wrap.appendChild(progressPanel(li, room));

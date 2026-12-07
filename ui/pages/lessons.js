@@ -20,7 +20,10 @@ import { validateTest } from "../../core/test-schema.js";
 import { parseQuiz } from "../../core/import/parser.js";
 import { serializeTest } from "../../core/import/serializer.js";
 import {
-  emptyPlan, normalizePlan, validatePlan, OPTIONAL_STAGES, STAGE_LABEL
+  emptyPlan, normalizePlan, validatePlan, OPTIONAL_STAGES, STAGE_LABEL,
+  REINFORCEMENT_QUESTION_FORMAT, REINFORCEMENT_FORMAT_LABEL,
+  TEAM_DISTRIBUTION_ALGORITHM, TEAM_DISTRIBUTION_LABEL,
+  DEFAULT_REINFORCEMENT, REINFORCEMENT_SEC_LIMITS
 } from "../../core/lesson-plan.js";
 import { BATTLE_PRESET_LIMITS } from "../../core/battle-logic.js";
 import { buildPracticalEditor } from "../components/practical-editor.js";
@@ -157,12 +160,64 @@ async function editorPage(id) {
     h("p", { class: "muted" }, "Две разных таблицы. Ожидаемые ответы видны только вам: участникам уходит таблица без них."),
     editors.a.el, editors.b.el);
   const reinforcementQuestions = plan.reinforcement?.questions || [];
+  const teamQuestionsA = plan.reinforcement?.teamQuestions?.a || [];
+  const teamQuestionsB = plan.reinforcement?.teamQuestions?.b || [];
   const reinforceArea = h("textarea", { rows: "8", spellcheck: "false", id: "ls-reinforce", "aria-label": "Вопросы закрепления", placeholder: "1. Какой сигнал разрешает движение?\nA) Красный\nB) Зелёный [+]" });
   reinforceArea.value = serializeTest({ questions: reinforcementQuestions });
+  const teamAreaA = h("textarea", { rows: "4", spellcheck: "false", id: "ls-team-a-questions", "aria-label": "Вопросы команды A", placeholder: "Вопрос 1\nВопрос 2\n..." });
+  teamAreaA.value = serializeTest({ questions: teamQuestionsA });
+  const teamAreaB = h("textarea", { rows: "4", spellcheck: "false", id: "ls-team-b-questions", "aria-label": "Вопросы команды B", placeholder: "Вопрос 1\nВопрос 2\n..." });
+  teamAreaB.value = serializeTest({ questions: teamQuestionsB });
   const reinforceStatus = h("div", { class: "form-hint", role: "status" }, "");
+  const validFmts = Object.values(REINFORCEMENT_QUESTION_FORMAT);
+  const fmt = validFmts.includes(plan.reinforcement?.questionFormat)
+    ? plan.reinforcement.questionFormat
+    : REINFORCEMENT_QUESTION_FORMAT.COMMON;
+  const validAlgos = Object.values(TEAM_DISTRIBUTION_ALGORITHM);
+  const algo = validAlgos.includes(plan.reinforcement?.questionAlgorithm)
+    ? plan.reinforcement.questionAlgorithm
+    : TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT;
+  const formatSelect = h("select", { id: "ls-reinforce-format" },
+    h("option", { value: REINFORCEMENT_QUESTION_FORMAT.COMMON, selected: fmt === REINFORCEMENT_QUESTION_FORMAT.COMMON }, REINFORCEMENT_FORMAT_LABEL[REINFORCEMENT_QUESTION_FORMAT.COMMON]),
+    h("option", { value: REINFORCEMENT_QUESTION_FORMAT.SEPARATE, selected: fmt === REINFORCEMENT_QUESTION_FORMAT.SEPARATE }, REINFORCEMENT_FORMAT_LABEL[REINFORCEMENT_QUESTION_FORMAT.SEPARATE]));
+  formatSelect.value = fmt;
+  const algoSelect = h("select", { id: "ls-reinforce-algorithm" },
+    h("option", { value: TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT, selected: algo === TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT }, TEAM_DISTRIBUTION_LABEL[TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT]),
+    h("option", { value: TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN, selected: algo === TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN }, TEAM_DISTRIBUTION_LABEL[TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN]));
+  algoSelect.value = algo;
+  const reinforceSec = num("ls-reinforce-sec", plan.reinforcement?.questionSec ?? DEFAULT_REINFORCEMENT.questionSec);
+  reinforceSec.min = "0"; reinforceSec.max = String(REINFORCEMENT_SEC_LIMITS.max); reinforceSec.step = "1";
+  const fieldA = h("div", { class: "ls-field" },
+    h("label", { for: "ls-team-a-questions" }, "Вопросы команды A"),
+    teamAreaA);
+  const fieldB = h("div", { class: "ls-field" },
+    h("label", { for: "ls-team-b-questions" }, "Вопросы команды B"),
+    teamAreaB);
   const reinforcementBox = h("section", { class: "panel", "aria-label": "Закрепление материала" },
     h("h2", {}, "Закрепление материала"),
     h("p", { class: "muted" }, "Вопросы закрепления (формат как при создании теста, маркер [+] обозначает правильный ответ)."),
+    // Выбор формата вопросов
+    h("div", { class: "ls-field" },
+      h("label", { for: "ls-reinforce-format" }, "Формат вопросов"),
+      formatSelect),
+    // Выбор алгоритма распределения команд
+    h("div", { class: "ls-field" },
+      h("label", { for: "ls-reinforce-algorithm" }, "Алгоритм распределения"),
+      algoSelect),
+    // Поле для ввода результатов первоначального теста (для алгоритма correct_percent)
+    h("div", { class: "ls-field" },
+      h("label", { for: "ls-initial-test-results" }, "Результаты первоначального теста"),
+      h("textarea", { rows: "3", spellcheck: "false", id: "ls-initial-test-results", "aria-label": "Результаты первоначального теста",
+        placeholder: "Участник1: 85%\nУчастник2: 72%\n..." }),
+      h("small", { class: "form-hint" }, "Введите результаты входного теста для каждого участника (имя и процент). Формат: «Имя: 85%» (по одному на строку).")),
+    // Время на вопрос закрепления: 0 — наследовать время входного теста
+    h("div", { class: "ls-field" },
+      h("label", { for: "ls-reinforce-sec" }, "Время на вопрос, сек"),
+      reinforceSec,
+      h("small", { class: "form-hint" }, "0 — как во входном тесте.")),
+    // Поля для раздельного формата (команды A и B)
+    fieldA,
+    fieldB,
     reinforceArea,
     reinforceStatus);
   const battleBox = h("section", { class: "panel", "aria-label": "Параметры Battle" },
@@ -179,27 +234,61 @@ async function editorPage(id) {
     practicalBox.hidden = !stageBoxes.practical.checked;
     battleBox.hidden = !stageBoxes.battle.checked;
     reinforcementBox.hidden = !stageBoxes.reinforcement.checked;
+    const format = formatSelect.value || "common";
+    const separate = format === "separate";
+    fieldA.hidden = !separate;
+    fieldB.hidden = !separate;
+    reinforceArea.hidden = separate;
   }
+  formatSelect.addEventListener("change", () => {
+    sync();
+    paintReinforce();
+  });
   sync();
 
   function paintReinforce() {
-    const { questions, errors: parseErrors } = parseQuiz(reinforceArea.value);
-    if (!questions.length && !parseErrors.length) {
-      reinforceStatus.className = "form-hint";
-      reinforceStatus.textContent = "Вопросов нет.";
-      return;
-    }
-    const { errors: schemaErrors } = validateTest({ title: "Закрепление материала", questions, requireMaterial: false }, { publishing: true });
-    const allErrors = [...parseErrors, ...schemaErrors];
-    if (allErrors.length) {
-      reinforceStatus.className = "form-error";
-      reinforceStatus.textContent = allErrors.slice(0, 3).join("\n");
+    const format = formatSelect.value || "common";
+    if (format === "separate") {
+      const { questions: qA, errors: parseErrorsA } = parseQuiz(teamAreaA.value);
+      const { questions: qB, errors: parseErrorsB } = parseQuiz(teamAreaB.value);
+      const allParseErrors = [...parseErrorsA.map(e => `Команда A: ${e}`), ...parseErrorsB.map(e => `Команда B: ${e}`)];
+      if (!qA.length && !qB.length && !allParseErrors.length) {
+        reinforceStatus.className = "form-hint";
+        reinforceStatus.textContent = "Вопросов нет.";
+        return;
+      }
+      // Валидируем оба набора, собираем ошибки с префиксами
+      const schemaErrorsA = qA.length ? validateTest({ title: "Закрепление материала: команда A", questions: qA, requireMaterial: false }, { publishing: true }).errors.map(e => `Команда A: ${e}`) : [];
+      const schemaErrorsB = qB.length ? validateTest({ title: "Закрепление материала: команда B", questions: qB, requireMaterial: false }, { publishing: true }).errors.map(e => `Команда B: ${e}`) : [];
+      const allErrors = [...allParseErrors, ...schemaErrorsA, ...schemaErrorsB].filter((e, i, arr) => arr.indexOf(e) === i); // уникальные
+      if (allErrors.length) {
+        reinforceStatus.className = "form-error";
+        reinforceStatus.textContent = allErrors.slice(0, 3).join("\n");
+      } else {
+        reinforceStatus.className = "form-hint";
+        reinforceStatus.textContent = `Распознано вопросов: A=${qA.length}, B=${qB.length}.`;
+      }
     } else {
-      reinforceStatus.className = "form-hint";
-      reinforceStatus.textContent = `Распознано вопросов: ${questions.length}.`;
+      const { questions, errors: parseErrors } = parseQuiz(reinforceArea.value);
+      if (!questions.length && !parseErrors.length) {
+        reinforceStatus.className = "form-hint";
+        reinforceStatus.textContent = "Вопросов нет.";
+        return;
+      }
+      const { errors: schemaErrors } = validateTest({ title: "Закрепление материала", questions, requireMaterial: false }, { publishing: true });
+      const allErrors = [...parseErrors, ...schemaErrors];
+      if (allErrors.length) {
+        reinforceStatus.className = "form-error";
+        reinforceStatus.textContent = allErrors.slice(0, 3).join("\n");
+      } else {
+        reinforceStatus.className = "form-hint";
+        reinforceStatus.textContent = `Распознано вопросов: ${questions.length}.`;
+      }
     }
   }
   reinforceArea.addEventListener("input", paintReinforce);
+  teamAreaA.addEventListener("input", paintReinforce);
+  teamAreaB.addEventListener("input", paintReinforce);
   paintReinforce();
 
   const collect = () => normalizePlan({
@@ -208,7 +297,18 @@ async function editorPage(id) {
     entryTestId: entry.value, entryTestTitle: titleOf(tests, entry.value),
     finalTestId: fin.value, finalTestTitle: titleOf(tests, fin.value),
     stages: Object.fromEntries(OPTIONAL_STAGES.map(s => [s, stageBoxes[s].checked])),
-    reinforcement: { questions: parseQuiz(reinforceArea.value).questions },
+    reinforcement: {
+      questions: parseQuiz(reinforceArea.value).questions,
+      questionFormat: document.getElementById("ls-reinforce-format")?.value || "common",
+      questionAlgorithm: document.getElementById("ls-reinforce-algorithm")?.value || "correct_percent",
+      initialTestResults: parseInitialTestResults(),
+      questionSec: Number(reinforceSec.value) || 0,
+      teams: plan.reinforcement?.teams || { a: [], b: [] },
+      teamQuestions: {
+        a: parseQuiz(teamAreaA.value).questions,
+        b: parseQuiz(teamAreaB.value).questions
+      }
+    },
     battle: { battleTestId: battleBank.value, questionCount: battleCount.value, questionSeconds: battleSec.value },
     tasks: { a: editors.a.getTask(), b: editors.b.getTask() },
     grading: { weights: Object.fromEntries(Object.entries(w).map(([k, el]) => [k, el.value])), thresholds: Object.fromEntries(Object.entries(th).map(([k, el]) => [k, el.value])) }
@@ -262,4 +362,26 @@ async function editorPage(id) {
       h("p", { class: "form-hint" }, "Это только рекомендация. Окончательную оценку вы выставляете сами в отчёте.")),
     errors, h("div", { class: "btn-row" }, saveBtn), status);
   return page;
+}
+
+// Парсит строки результатов первоначального теста из текстового поля.
+function parseInitialTestResults() {
+  const textarea = document.getElementById("ls-initial-test-results");
+  if (!textarea) return [];
+  const text = textarea.value || "";
+  if (!text.trim()) return [];
+  // Формат: "Имя: 85%" или просто число процентов через запятую/перенос строки
+  const results = [];
+  const lines = text.split(/\n|;/);
+  for (const line of lines) {
+    const match = line.match(/([^\d]*)\s*(\d{1,3})%?/i);
+    if (match) {
+      const name = (match[1] || "").trim();
+      const pct = Number(match[2]);
+      if (!isNaN(pct) && pct >= 0 && pct <= 100) {
+        results.push({ name, pct });
+      }
+    }
+  }
+  return results;
 }

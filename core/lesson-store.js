@@ -17,12 +17,13 @@ import {
 } from "../shared/firebase.js";
 import { State, isStaff } from "./auth.js";
 import { createRoom, getRoom, getRoomHistory } from "./rooms.js";
-import { normalizeRoomCode } from "./rooms-logic.js";
+import { normalizeRoomCode, buildReveal } from "./rooms-logic.js";
 import {
   normalizePlan, validatePlan, newRun, advance, skipStage, canAdvance, planOfRun, encodePlan,
   reportPlanOfRun
 } from "./lesson-plan.js";
 import { splitForStorage } from "./test-storage.js";
+import { distributeTeams, fillEmptyTeams } from "./reinforcement-teams.js";
 import { encodeRows, decodeRows, encodeTask, decodeTask } from "./practical.js";
 import { emptyTest } from "./test-schema.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "./practical-store.js";
@@ -218,6 +219,39 @@ async function materializeReinforcementTest({ plan, lessonId, entry }) {
   return { ...publicTest, id: testId, status: "published" };
 }
 
+// Материализация вопросов закрепления в раздельном формате (по командам).
+// Вопросы команды A и команды B хранятся отдельно — публичный документ tests/ не создается,
+// ключи пишутся в закрытый testKeys/{testId} с полiem teamSets.
+async function materializeReinforcementBlitz({ plan, lessonId, entry }) {
+  const teamQuestions = plan.reinforcement?.teamQuestions || { a: [], b: [] };
+  const questionsA = teamQuestions.a || [];
+  const questionsB = teamQuestions.b || [];
+  // Требуем непустые и РАВНОЙ длины наборов
+  if (questionsA.length === 0 || questionsB.length === 0) throw fail("Для формата separate нужны вопросы закрепления у обеих команд.", "validation");
+  if (questionsA.length !== questionsB.length) throw fail("Для формата separate длины наборов команд должны быть одинаковыми (а=" + questionsA.length + ", b=" + questionsB.length + ").", "validation");
+  const testId = reinforcementTestDocId(lessonId || entry);
+  const title = plan.topic ? "Закрепление: " + plan.topic : "Закрепление материала";
+  const description = "Вопросы закрепления из сценария занятия. Редактируются в сценарии.";
+  const emptySettings = emptyTest().settings;
+  const { publicTest: publicA, keys: keysA } = splitForStorage({ id: testId, title: title + " (команда A)", description: description, questions: questionsA, settings: emptySettings, mode: "self" });
+  const { publicTest: publicB, keys: keysB } = splitForStorage({ id: testId, title: title + " (команда B)", description: description, questions: questionsB, settings: emptySettings, mode: "self" });
+  // НЕ создавать и НЕ обновлять публичный документ tests/{testId}
+  // Ключи ответов: обновить закрытый testKeys/{testId} через setDoc с merge
+  const keysRef = doc(db, "testKeys", testId);
+  await setDoc(keysRef, { authorId: State?.user?.uid, orgId: State?.profile?.orgId, teamSets: { a: keysA, b: keysB }, version: 1, updatedAt: serverTimestamp() }, { merge: true });
+  // Документы rooms/{entry}/blitz/{a|b}: setDoc с полями format:"separate", questions: publicTest.questions, reveals:{}, questionCount:n
+  const n = questionsA.length;
+  await setDoc(doc(db, "rooms", entry, "blitz", "a"), {
+    teamId: "a", format: "separate", questions: publicA.questions, reveals: {}, questionCount: n,
+    updatedAt: serverTimestamp()
+  }, { merge: false });
+  await setDoc(doc(db, "rooms", entry, "blitz", "b"), {
+    teamId: "b", format: "separate", questions: publicB.questions, reveals: {}, questionCount: n,
+    updatedAt: serverTimestamp()
+  }, { merge: false });
+  return { id: testId, questionCount: n, questionsByTeam: { a: publicA.questions, b: publicB.questions } };
+}
+
 // Очистка прошлой попытки перед новым тестом в этой же комнате: ответы всех
 // игроков удаляются, таблица баллов обнуляется. Чтения идут параллельно, записи —
 // пакетами (до 400 операций): раньше сотни операций шли по одной, и при слабой
@@ -269,12 +303,67 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
     const hist = await getRoomHistory(entry).catch(() => null);
     if (!hist) throw fail("Результаты входного теста ещё не сохранены: подождите немного и повторите (нужен интернет).", "history");
   }
-  const test = await materializeReinforcementTest({ plan: p, lessonId, entry });
-  // Очистка прошлой попытки идемпотентна и идёт ДО записи в комнату,
-  // чтобы сбой после этого не оставил старые ответы в новом тесте.
-  // Ответы удаляет хост (правила: players/{pid}/answers — update, delete
-  // только isRoomHost); scores правилами удалить нельзя — обнуляем.
+  const format = p.reinforcement.questionFormat === "separate" ? "separate" : "common";
+  // Одно чтение участников: и ростер для распределения, и уже подтверждённый
+  // состав (reinfTeamId) — раньше по каждому участнику шёл отдельный getDoc.
+  const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
+  const roster = [];
+  const existing = { a: [], b: [] };
+  for (const ps of playersSnap.docs) {
+    const data = ps.data() || {};
+    // Наблюдателей не распределяем — они не играют.
+    if (data.observer === true || data.role === "observer") continue;
+    roster.push({ uid: ps.id, name: data.name || "" });
+    if (data.reinfTeamId === "a") existing.a.push(ps.id);
+    else if (data.reinfTeamId === "b") existing.b.push(ps.id);
+  }
+  // Состав: подтверждённый ранее не пересчитываем; иначе распределяем и пишем
+  // в reinfTeamId участников, чтобы повторный запуск дал тот же состав.
+  let teams;
+  if (existing.a.length || existing.b.length) {
+    teams = { a: [...new Set(existing.a)], b: [...new Set(existing.b)] };
+  } else {
+    teams = distributeTeams({
+      algorithm: p.reinforcement.questionAlgorithm,
+      results: p.reinforcement.initialTestResults,
+      roster,
+      manual: {}
+    }).teams;
+    // Фолбэк: входной тест не дал процентов (initialTestResults пуст или ни
+    // один результат не совпал с ростером) — distributeTeams оставил команды
+    // пустыми, а без команд раздельный закрепление не работает: участник не
+    // получает reinfTeamId и не читает свой документ blitz/{teamId}.
+    // Чередование по ростеру детерминировано, наблюдатели в roster уже
+    // исключены, uid не может попасть в обе команды.
+    teams = fillEmptyTeams({ roster, teams });
+    await saveReinforcementTeams({ code: entry, teams });
+  }
+  // Материализация вопросов: common — опубликованный тест, вешаемый на комнату;
+  // separate — два документа blitz/{a|b}, тест в комнату не пишется.
+  let publicTest = null;
+  let testId = "";
+  let testTitle = "";
+  let questionCount = 0;
+  if (format === "common") {
+    publicTest = await materializeReinforcementTest({ plan: p, lessonId, entry });
+    questionCount = publicTest.questions.length;
+    testId = publicTest.id;
+    testTitle = publicTest.title || "";
+  } else {
+    const blitz = await materializeReinforcementBlitz({ plan: p, lessonId, entry });
+    questionCount = blitz.questionCount;
+    testId = blitz.id;
+    testTitle = p.topic ? "Закрепление: " + p.topic : "Закрепление материала";
+  }
+  // Ответы и очки входного теста в этой же комнате — удаляем до новой попытки,
+  // иначе прошлые ответы останутся в зачёте закрепления.
   await clearPreviousAttempt(entry);
+  // Порядок — идентичный: иначе к вопросам закрепления применилась бы
+  // перестановка вопросов входного теста.
+  const order = Array.from({ length: questionCount }, (_, i) => i);
+  // questionSec: своё время на вопрос только если оно задано (0 наследует
+  // время входного теста — поле не пишется).
+  const questionSec = Number(p.reinforcement.questionSec);
   const ref = roomRef(entry);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -283,13 +372,16 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
     if (!run) throw fail("Это не комната занятия.");
     if (run.reinforcementStarted || run.reinforcementRoomCode) return entry; // кто-то успел
     tx.update(ref, {
-      test, testId: test.id, testTitle: test.title || "", questionCount: test.questions.length,
-      // Сброс Live: новая попытка стартует с чистого листа.
+      ...(format === "common" ? { test: publicTest } : {}),
+      testId, testTitle, questionCount,
+      ...(Number.isInteger(questionSec) && questionSec >= 5 && questionSec <= 120 ? { questionSec } : {}),
+      order,
+      // Сброс Live: новая попытка начинается с чистого листа, а раскрытия
+      // пишутся в новое пространство имён (прошлые неизменяемы).
       liveState: "waiting", phase: "idle", currentQuestion: -1, currentQuestionId: "",
       qStartedAt: null, qStarts: {}, autoStartedAt: null, autoEndedAt: null,
-      // Префикс id документов раскрытий (rules: для reveals только create).
       revealNs: "r" + Date.now().toString(36),
-      lesson: { ...run, reinforcementStarted: Date.now() },
+      lesson: { ...run, reinforcementStarted: Date.now(), reinforcementFormat: format },
       updatedAt: serverTimestamp()
     });
     return entry;
@@ -326,6 +418,79 @@ export async function saveReinforcementResult(code, snapshot) {
     tx.update(ref, { lesson: { ...run, reinforcementSaved: true }, updatedAt: serverTimestamp() });
     return { saved: true };
   });
+}
+
+// Состав команд закрепления: reinfTeamId участников комнаты. Пишутся только
+// реально изменившиеся документы (повторный вызов — 0 записей). Наблюдатели и
+// uid вне комнаты не получают команду; если участник в обоих наборах — побеждает «a».
+export async function saveReinforcementTeams({ code, teams }) {
+  const entry = normalizeRoomCode(code);
+  if (!entry) throw fail("Некорректный код комнаты.");
+  const ref = roomRef(entry);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw fail("Комната не найдена.");
+  if (!snap.data()?.lesson) throw fail("Это не комната занятия.");
+
+  // Единственное чтение участников: uid → текущий reinfTeamId (наблюдатели исключены).
+  const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
+  const current = new Map();
+  for (const ps of playersSnap.docs) {
+    const data = ps.data();
+    if (data?.observer === true || data?.role === "observer") continue;
+    current.set(ps.id, data?.reinfTeamId === "a" || data?.reinfTeamId === "b" ? data.reinfTeamId : "");
+  }
+
+  // Желаемый состав: uid вне комнаты игнорируем; uid в обеих командах побеждает «a».
+  const wanted = new Map();
+  for (const uid of teams?.a || []) if (current.has(uid) && !wanted.has(uid)) wanted.set(uid, "a");
+  for (const uid of teams?.b || []) if (current.has(uid) && !wanted.has(uid)) wanted.set(uid, "b");
+
+  // Пишем только реально изменившиеся документы → повторный вызов даёт 0 записей.
+  const ops = [];
+  for (const [uid, cur] of current) {
+    const next = wanted.get(uid) || "";
+    if (next === cur) continue;
+    ops.push({ ref: doc(db, "rooms", entry, "players", uid), data: { reinfTeamId: next, updatedAt: serverTimestamp() } });
+  }
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) batch.update(op.ref, op.data);
+    await batch.commit();
+  }
+  const a = (teams?.a || []).filter(uid => wanted.get(uid) === "a");
+  const b = (teams?.b || []).filter(uid => wanted.get(uid) === "b");
+  return { a, b, changed: ops.length };
+}
+
+// Раскрытие вопроса раздельного закрепления: rooms/{код}/blitz/{team}/reveals
+// по позиции. Идемпотентно: уже раскрытое не переписывается (правила это
+// запрещают), повторный вызов — no-op и возвращает false. Запись идёт через
+// updateDoc: в данных setDoc точка не читается как путь, и вместо вложенного
+// поля reveals.{позиция} возникло бы поле с именем «reveals.0».
+export async function revealBlitzQuestion({ code, team, position, key }) {
+  requireOnline("Нет подключения к интернету. Вопрос не закрыт.");
+  const roomCode = normalizeRoomCode(code);
+  if (!roomCode) throw fail("Некорректный код комнаты.");
+  if (team !== "a" && team !== "b") throw fail("Некорректная команда team. Допускаются только 'a' или 'b'.", "validation");
+  const posNum = Number(position);
+  if (!Number.isInteger(posNum) || posNum < 0) throw fail("Позиция position должна быть целым числом ≥ 0.", "validation");
+  const ref = doc(db, "rooms", roomCode, "blitz", team);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw fail("Документ blitz/" + team + " не найден в комнате.");
+  const reveals = snap.data()?.reveals || {};
+  const posKey = String(posNum);
+  if (reveals[posKey]) return false; // уже раскрыто — идемпотентно
+  await updateDoc(ref, {
+    [`reveals.${posKey}`]: {
+      qid: posKey,
+      revealedAt: serverTimestamp(),
+      reveal: buildReveal(key),
+      points: key?.points || 1,
+      explanation: key?.explanation || ""
+    },
+    updatedAt: serverTimestamp()
+  });
+  return true;
 }
 
 // Результат закрепления для отчёта. Старые занятия хранили его прямо в комнате

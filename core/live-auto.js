@@ -172,8 +172,10 @@ export function questionIndexAt(room, position) {
 // Возвращает МАССИВ длиной questionCount (нет ключа — null): scoring.js
 // превращает карту в массив по отсортированным индексам, и дыры сдвинули
 // бы позиции. Массив он оставляет как есть.
-export function keysByPosition(keys, room) {
-  const source = keys?.items ?? keys;
+export function keysByPosition(keys, room, team = null) {
+  // Обратная совместимость: если team задан и у keys есть teamSets,
+  // берем набор для команды, иначе — обычное items
+  const source = team && keys?.teamSets ? keys.teamSets[team] : (keys?.items ?? keys);
   const count = Number(room?.questionCount) || 0;
   const out = [];
   for (let p = 0; p < count; p++) {

@@ -5,6 +5,14 @@
 //   материал → входной тест (Live) → Battle → практика (таблицы) → итоговый тест (Live) → отчёт.
 // План (с ключами практики) хранится в закрытом документе для сотрудников
 // (core/lesson-store.js); ход занятия — поле `lesson` документа входной комнаты.
+//
+// ПРИМЕНЕНИЕ: Расширение этапа «Закрепление материала»: выбор формата теста,
+// алгоритм распределения команд и предпросмотр составов.
+//
+//     Переменные среды:
+//   TEAM_DISTRIBUTION_ALGORITHM — CORRECT_PERCENT / ODD_EVEN
+//   REINFORCEMENT_QUESTION_FORMAT — COMMON / SEPARATE
+
 import { normalizeTask, validateTask, emptyTask, TEAMS, encodeTask } from "./practical.js";
 import { sanitizeBattlePreset, DEFAULT_BATTLE_SETTINGS } from "./battle-logic.js";
 import { validateTest } from "./test-schema.js";
@@ -34,6 +42,38 @@ export const DEFAULT_GRADING = Object.freeze({
   thresholds: Object.freeze({ five: 85, four: 70, three: 50 })
 });
 
+// ---------- Формат теста закрепления ----------
+export const REINFORCEMENT_QUESTION_FORMAT = Object.freeze({
+  COMMON: "common",      // Обычные вопросы — обе команды получают одинаковые
+  SEPARATE: "separate"   // Раздельные вопросы — у каждой команды свой набор
+});
+
+export const REINFORCEMENT_FORMAT_LABEL = Object.freeze({
+  [REINFORCEMENT_QUESTION_FORMAT.COMMON]: "Общие вопросы (обе команды)",
+  [REINFORCEMENT_QUESTION_FORMAT.SEPARATE]: "Раздельные вопросы (по командам)"
+});
+
+// ---------- Алгоритм распределения команд ----------
+export const TEAM_DISTRIBUTION_ALGORITHM = Object.freeze({
+  CORRECT_PERCENT: "correct_percent",   // По проценту правильных ответов
+  ODD_EVEN: "odd_even"                  // По чётности места в рейтинге
+});
+
+export const TEAM_DISTRIBUTION_LABEL = Object.freeze({
+  [TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT]: "По проценту правильных ответов",
+  [TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN]: "По чётности места в рейтинге"
+});
+
+// ---------- По умолчанию ----------
+export const DEFAULT_REINFORCEMENT = Object.freeze({
+  questionFormat: REINFORCEMENT_QUESTION_FORMAT.COMMON,
+  questionAlgorithm: TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT,
+  // Время на вопрос закрепления, сек. 0 — наследовать время входного теста.
+  questionSec: 0
+});
+// Границы настраиваемого времени на вопрос (0 = наследовать входной тест).
+export const REINFORCEMENT_SEC_LIMITS = Object.freeze({ min: 5, max: 120 });
+
 const clip = (v, n) => String(v ?? "").trim().slice(0, n);
 
 export function emptyPlan() {
@@ -48,7 +88,22 @@ export function emptyPlan() {
     // входного теста), число вопросов и время на вопрос.
     battle: { battleTestId: "", questionCount: DEFAULT_BATTLE_SETTINGS.questionCount, questionSeconds: DEFAULT_BATTLE_SETTINGS.questionSeconds },
     tasks: { a: emptyTask(), b: emptyTask() },
-    reinforcement: { questions: [] },
+    // Настройки этапа «Закрепление материала»
+    reinforcement: {
+      questions: [],
+      // Формат вопросов: общие (оба команды) или раздельные (по командам)
+      questionFormat: DEFAULT_REINFORCEMENT.questionFormat,
+      // Алгоритм распределения участников по командам
+      questionAlgorithm: DEFAULT_REINFORCEMENT.questionAlgorithm,
+      // Вопросы закрепления для команды A (формат separate)
+      teamQuestions: { a: [], b: [] },
+      // Результаты первоначального тестирования (для алгоритма correct_percent)
+      initialTestResults: [],
+      // Время на вопрос закрепления: 0 — как во входном тесте
+      questionSec: DEFAULT_REINFORCEMENT.questionSec,
+      // Состав команд (заполняется при распределении)
+      teams: { a: [], b: [] }
+    },
     grading: { weights: { ...DEFAULT_GRADING.weights }, thresholds: { ...DEFAULT_GRADING.thresholds } }
   };
 }
@@ -62,14 +117,40 @@ export function normalizePlan(raw) {
   const th = raw.grading?.thresholds || {};
   const weight = (k) => (Number.isFinite(Number(w[k])) && Number(w[k]) >= 0 ? Number(w[k]) : DEFAULT_GRADING.weights[k]);
   const thr = (k) => (Number.isFinite(Number(th[k])) ? Math.min(100, Math.max(0, Number(th[k]))) : DEFAULT_GRADING.thresholds[k]);
+  const rawReinf = raw.reinforcement || {};
+  // Нормализация формата и алгоритма (сохраняем значения или подставляем дефолты)
+  const questionFormat = rawReinf.questionFormat
+    && Object.values(REINFORCEMENT_QUESTION_FORMAT).includes(rawReinf.questionFormat)
+    ? rawReinf.questionFormat
+    : base.reinforcement.questionFormat;
+  const questionAlgorithm = rawReinf.questionAlgorithm
+    && Object.values(TEAM_DISTRIBUTION_ALGORITHM).includes(rawReinf.questionAlgorithm)
+    ? rawReinf.questionAlgorithm
+    : base.reinforcement.questionAlgorithm;
+  // Нормализация teamQuestions: для каждого из ключей a, b применяем те же правила, что и для questions
+  const teamQuestionsA = normalizeReinforcementQuestions(rawReinf?.teamQuestions?.a);
+  const teamQuestionsB = normalizeReinforcementQuestions(rawReinf?.teamQuestions?.b);
+  // Время на вопрос: целое 5..120, иначе 0 — наследовать время входного теста.
+  const rawSec = Number(rawReinf.questionSec);
+  const questionSec = Number.isInteger(rawSec) && rawSec >= REINFORCEMENT_SEC_LIMITS.min && rawSec <= REINFORCEMENT_SEC_LIMITS.max
+    ? rawSec
+    : base.reinforcement.questionSec;
   return {
     version: PLAN_VERSION,
     topic: clip(raw.topic, 160), subjectName: clip(raw.subjectName, 120),
     materialId: clip(raw.materialId, 120), materialTitle: clip(raw.materialTitle, 160),
-    entryTestId: clip(raw.entryTestId, 120), entryTestTitle: clip(raw.entryTestTitle, 160),
+    entryTestId: clip(raw.entryTestId, 120), entryTestTitle: clip(raw.entryTestTitle, 120),
     finalTestId: clip(raw.finalTestId, 120), finalTestTitle: clip(raw.finalTestTitle, 160),
     stages,
-    reinforcement: { questions: normalizeReinforcementQuestions(raw.reinforcement?.questions) },
+    reinforcement: {
+      questions: normalizeReinforcementQuestions(rawReinf?.questions),
+      questionFormat,
+      questionAlgorithm,
+      initialTestResults: Array.isArray(rawReinf.initialTestResults) ? rawReinf.initialTestResults : [],
+      questionSec,
+      teams: rawReinf.teams ? { a: Array.isArray(rawReinf.teams.a) ? rawReinf.teams.a : [], b: Array.isArray(rawReinf.teams.b) ? rawReinf.teams.b : [] } : { a: [], b: [] },
+      teamQuestions: { a: teamQuestionsA, b: teamQuestionsB }
+    },
     battle: { battleTestId: "", ...sanitizeBattlePreset(raw.battle || {}) },
     tasks: { a: normalizeTask(raw.tasks?.a), b: normalizeTask(raw.tasks?.b) },
     grading: {
@@ -141,16 +222,46 @@ export function validatePlan(plan) {
   if (on("practical") && !on("battle")) errors.push("Практика проводится по командам из Battle: включите Battle или отключите практику.");
   if (on("practical")) for (const team of TEAMS) errors.push(...validateTask(p.tasks?.[team], { team }));
   if (on("reinforcement")) {
+    const questionFormat = p.reinforcement?.questionFormat || "common";
     const questions = p.reinforcement?.questions || [];
-    if (!questions.length) {
-      errors.push("Добавьте вопросы закрепления или отключите этот этап.");
+    const teamQuestions = p.reinforcement?.teamQuestions || { a: [], b: [] };
+    const teamA = teamQuestions.a || [];
+    const teamB = teamQuestions.b || [];
+
+    if (questionFormat === "separate") {
+      // Для раздельного формата: требуем заполненные наборы A и B одинаковой длины
+      if (!teamA.length || !teamB.length) {
+        errors.push("Для раздельного формата добавьте вопросы для команды A и для команды B.");
+      } else if (teamA.length !== teamB.length) {
+        errors.push("Наборы вопросов команд A и B должны содержать одинаковое количество вопросов.");
+      }
+      // Валидируем каждый набор, дубликаты ошибок не плодим
+      for (const teamLabel of ["A", "B"]) {
+        const teamQ = teamLabel === "A" ? teamA : teamB;
+        if (teamQ.length) {
+          const { errors: vErrors } = validateTest(
+            { title: `Закрепление: команда ${teamLabel}`, questions: teamQ, requireMaterial: false },
+            { publishing: true }
+          );
+          for (const e of vErrors) {
+            const prefErr = `Команда ${teamLabel}: ${e}`;
+            if (!errors.some(f => f === prefErr)) errors.push(prefErr);
+          }
+        }
+      }
+      // Для отдельного формата общее questions не требуем (старие планы без questions пройдут)
     } else {
-      const { errors: vErrors } = validateTest(
-        { title: "Закрепление материала", questions, requireMaterial: false },
-        { publishing: true }
-      );
-      for (const e of vErrors) {
-        if (!errors.some(f => f === e)) errors.push(e);
+      // Формат common (или поле не задовоено): как раньше — требуем непустой questions
+      if (!questions.length) {
+        errors.push("Добавьте вопросы закрепления или отключите этот этап.");
+      } else {
+        const { errors: vErrors } = validateTest(
+          { title: "Закрепление материала", questions, requireMaterial: false },
+          { publishing: true }
+        );
+        for (const e of vErrors) {
+          if (!errors.some(f => f === e)) errors.push(e);
+        }
       }
     }
   }
@@ -213,7 +324,7 @@ const GUARDS = {
   reinforcement: (ctx) => ctx.reinforcementCompleted
     ? { ok: true }
     : { ok: false, reason: ctx.reinforcementRoomCode
-      ? "Тест закрепления ещё не завершён участниками."
+      ? "Тест закрепления ещё не завершённых участниками."
       : ctx.reinforcementStarted
         ? "Тест закрепления ещё не завершён."
         : "Запустите закрепление: тест пройдёт в этой комнате." },
@@ -230,7 +341,7 @@ export function canAdvance(run, plan, ctx = {}) {
 
 function moveForward(run, plan, kind, nowMs, reason) {
   const marked = { ...run, [kind]: { ...(run[kind] || {}), [run.stage]: nowMs } };
-  if (reason) marked.skipReasons = { ...(run.skipReasons || {}), [run.stage]: String(reason).slice(0, 200) };
+  if (reason) marked.skipReasons = { ...(marked.skipReasons || {}), [run.stage]: String(reason).slice(0, 200) };
   let target = nextOf(run, plan);
   // Практике нужны команды из Battle: если Battle пропущена — практика недоступна.
   if (target === "practical" && (marked.skipped?.battle || !plan?.stages?.battle)) {

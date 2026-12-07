@@ -46,9 +46,13 @@ export function buildLessonBar({ run, isHost = false, ctx = {}, handlers = {}, m
       actions.push(next, skip);
     }
     if (run.stage === "reinforcement" && !run.reinforcementRoomCode && !run.reinforcementStarted) {
-      const mk = h("button", { type: "button", class: "btn", "data-action": "reinforcement-room", disabled: busy }, "Запустить закрепление");
+      const mk = h("button", { type: "button", class: "btn", "data-action": "reinforcement-room", disabled: busy || ctx.teamsPending === true }, "Запустить закрепление");
       mk.addEventListener("click", () => handlers.startReinforcement && handlers.startReinforcement());
       actions.unshift(mk);
+      if (ctx.teamsPending === true) {
+        const hint = h("p", { class: "lb-hint", "data-role": "teams-pending", role: "status" }, "Сначала проверьте и подтвердите состав команд ниже.");
+        actions.unshift(hint);
+      }
     }
     if (run.stage === "reinforcement" && run.reinforcementStarted && !run.reinforcementRoomCode) {
       parts.push(h("p", { class: "lb-hint", role: "status" }, "Закрепление идёт в этой комнате: тест открывается ниже. Завершите его и переходите дальше."));

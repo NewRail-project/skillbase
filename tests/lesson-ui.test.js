@@ -242,6 +242,24 @@ test("редактор сценария: панель закрепления и 
   assert.ok(area, "textarea для вопросов существует");
   const status = findOne(box, e => e.className === "form-hint" && e.getAttribute("role") === "status");
 
+  // Проверяем наличие новых полей настроек
+  const formatSelect = findOne(box, e => e.tag === "select" && e.attrs.id === "ls-reinforce-format");
+  assert.ok(formatSelect, "select формата вопросов существует");
+  assert.equal(formatSelect.value, "common", "дефолтный формат — common");
+
+  const algoSelect = findOne(box, e => e.tag === "select" && e.attrs.id === "ls-reinforce-algorithm");
+  assert.ok(algoSelect, "select алгоритма распределения существует");
+  assert.equal(algoSelect.value, "correct_percent", "дефолтный алгоритм — correct_percent");
+
+  const resultsArea = findOne(box, e => e.tag === "textarea" && e.attrs.id === "ls-initial-test-results");
+  assert.ok(resultsArea, "textarea результатов теста существует");
+
+  // Проверяем, что options корректно отображаются
+  const formatOptions = findAll(formatSelect, e => e.tag === "option");
+  assert.equal(formatOptions.length, 2, "два варианта формата");
+  const algoOptions = findAll(algoSelect, e => e.tag === "option");
+  assert.equal(algoOptions.length, 2, "два варианта алгоритма");
+
   area.value = "1. Что?\nA) Да [+]\nБ) Нет";
   area.dispatch("input");
   assert.match(text(status), /Распознано вопросов: 1/);

@@ -233,6 +233,19 @@ test("порядок вопросов: позиция → индекс и клю
   const sparse = keysByPosition({ 0: { points: 1 }, 2: { points: 5 } }, { questionCount: 3 });
   assert.equal(sparse[1], null);
   assert.equal(sparse[2].points, 5);
+
+  // Поддержка команд (раздельный формат закрепления)
+  const teamKeys = {
+    teamSets: {
+      a: [{ points: 10 }, { points: 11 }],
+      b: [{ points: 20 }, { points: 21 }]
+    },
+    items: [{ points: 5 }]
+  };
+  const room = { questionCount: 2, order: [0, 1] };
+  assert.equal(keysByPosition(teamKeys, room, "a")[0].points, 10);
+  assert.equal(keysByPosition(teamKeys, room, "b")[1].points, 21);
+  assert.equal(keysByPosition(teamKeys, room)[0].points, 5, "без team — обратная совместимость");
 });
 
 test("ratingRows: места, проценты, статус; участники без очков тоже в списке", () => {

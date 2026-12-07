@@ -5642,7 +5642,39 @@ function testCases() {
         ...roomHistoryCases(),
         ...practicalCases(),
         ...lessonHistoryCases(),
-        ...battleCases()
+        ...battleCases(),
+        ...blitzCases()
+    ];
+}
+
+// Кейсы правил командного блица закрепления.
+function blitzCases() {
+    const host = [...profileMocks("teacher1", "teacher"), ...battleRoomMocks()];
+    const playerA = [...profileMocks("student1", "student"), ...battleRoomMocks(), ...battlePlayerMocks("student1", { teamId: "a", reinfTeamId: "a" })];
+    const playerB = [...profileMocks("student2", "student"), ...battleRoomMocks(), ...battlePlayerMocks("student2", { teamId: "b", reinfTeamId: "b" })];
+    const observer = [...profileMocks("observer1", "observer"), ...battleRoomMocks(), { function: "exists", args: [{ exactValue: `${DB}/rooms/r1/observers/observer1` }], result: { value: true } }];
+    const doc = (teamId, extra = {}) => ({ data: { teamId, format: "separate", questions: [], reveals: {}, questionCount: 3, updatedAt: ISO, ...extra } });
+    const read = (uid, team, mocks) => ({ name: `${uid} читает blitz/${team}`, expectation: "ALLOW", request: { auth: { uid }, path: `${DB}/rooms/r1/blitz/${team}`, method: "get" }, resource: doc(team), functionMocks: mocks });
+    return [
+        read("teacher1", "a", host), read("teacher1", "b", host),
+        read("student1", "a", playerA), read("student2", "b", playerB),
+        read("observer1", "a", observer),
+        { name: "Ведущий создаёт blitz/a", expectation: "ALLOW", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/a`, method: "create", requestResource: true }, newDoc: doc("a").data, functionMocks: host },
+        { name: "Ведущий обновляет reveals в blitz/b", expectation: "ALLOW", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/b`, method: "update", requestResource: true }, resource: doc("b"), newDoc: doc("b", { reveals: { "0": { text: "ok" } } }).data, functionMocks: host },
+        read("student1", "a", playerA),
+        { name: "Участник A читает чужой blitz/b", expectation: "DENY", request: { auth: { uid: "student1" }, path: `${DB}/rooms/r1/blitz/b`, method: "get" }, resource: doc("b"), functionMocks: playerA },
+        { name: "Участник без reinfTeamId читает blitz/a", expectation: "DENY", request: { auth: { uid: "student1" }, path: `${DB}/rooms/r1/blitz/a`, method: "get" }, resource: doc("a"), functionMocks: [...profileMocks("student1", "student"), ...battleRoomMocks(), ...battlePlayerMocks("student1", { teamId: "a", reinfTeamId: "" })] },
+        { name: "Участник без reinforcementTeams читает blitz/a", expectation: "DENY", request: { auth: { uid: "student1" }, path: `${DB}/rooms/r1/blitz/a`, method: "get" }, resource: doc("a"), functionMocks: [...profileMocks("student1", "student"), ...battleRoomMocks(), ...battlePlayerMocks("student1", { teamId: "a" })] },
+        { name: "Посторонний участник читает blitz/a", expectation: "DENY", request: { auth: { uid: "student3" }, path: `${DB}/rooms/r1/blitz/a`, method: "get" }, resource: doc("a"), functionMocks: [...profileMocks("student3", "student"), ...battleRoomMocks(), ...battlePlayerMocks("student3", { teamId: "team1" })] },
+        { name: "Участник пытается создать blitz/a", expectation: "DENY", request: { auth: { uid: "student1" }, path: `${DB}/rooms/r1/blitz/a`, method: "create", requestResource: true }, newDoc: doc("a").data, functionMocks: playerA },
+        { name: "Ведущий создаёт blitz/a с keys", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/a`, method: "create", requestResource: true }, newDoc: doc("a", { keys: ["answer"] }).data, functionMocks: host },
+        { name: "Ведущий создаёт blitz/a с неверным teamId", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/a`, method: "create", requestResource: true }, newDoc: doc("b").data, functionMocks: host },
+        { name: "Ведущий читает blitz/c", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/c`, method: "get" }, resource: doc("c"), functionMocks: host },
+        { name: "Ведущий удаляет blitz/a", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/blitz/a`, method: "delete" }, resource: doc("a"), functionMocks: host },
+        { name: "Ведущий пишет reinfTeamId=a", expectation: "ALLOW", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/players/student1`, method: "update", requestResource: true }, resource: { data: battlePlayerData("student1", { teamId: "a" }) }, newDoc: battlePlayerData("student1", { teamId: "a", reinfTeamId: "a" }), functionMocks: host },
+        { name: "Участник пишет reinfTeamId", expectation: "DENY", request: { auth: { uid: "student1" }, path: `${DB}/rooms/r1/players/student1`, method: "update", requestResource: true }, resource: { data: battlePlayerData("student1", { teamId: "a" }) }, newDoc: battlePlayerData("student1", { teamId: "a", reinfTeamId: "a" }), functionMocks: playerA },
+        { name: "Ведущий пишет reinfTeamId=z", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/players/student1`, method: "update", requestResource: true }, resource: { data: battlePlayerData("student1", { teamId: "a" }) }, newDoc: battlePlayerData("student1", { teamId: "a", reinfTeamId: "z" }), functionMocks: host },
+        { name: "Ведущий меняет observer вместе с reinfTeamId", expectation: "DENY", request: { auth: { uid: "teacher1" }, path: `${DB}/rooms/r1/players/student1`, method: "update", requestResource: true }, resource: { data: battlePlayerData("student1", { teamId: "a" }) }, newDoc: battlePlayerData("student1", { teamId: "a", reinfTeamId: "a", observer: true }), functionMocks: host }
     ];
 }
 

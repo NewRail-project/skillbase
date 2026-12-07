@@ -1180,6 +1180,16 @@ function isGuest() {
           && request.resource.data.joinedAt == resource.data.joinedAt
           && request.resource.data.observer == resource.data.observer;
 
+        // Ведущий публикует состав команд закрепления (только свой участник).
+        allow update: if isRoomHost()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["reinfTeamId", "updatedAt"])
+          && request.resource.data.get("reinfTeamId", "") in ["", "a", "b"]
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.playerId == resource.data.playerId
+          && request.resource.data.joinedAt == resource.data.joinedAt
+          && request.resource.data.observer == resource.data.observer
+          && request.resource.data.get("role", "player") == resource.data.get("role", "player");
+
         // Ответ на текущий вопрос — отдельным документом
         // players/{uid}/answers/{qid}: создать можно только если он ещё
         // не существует (перезапись невозможна в принципе), только во
@@ -1241,6 +1251,40 @@ function isGuest() {
         allow update, delete: if false;
       }
 
+      // ---------- Командный блиц: закрепление и раскрытие ----------
+      // teamId ∈ ["a","b"] — сегмент пути. Только ведущий пишет.
+      // Участник читает ТОЛЬКО свой документ команды.
+      // Наблюдатель комнаты и ведущий читают оба документа.
+      match /blitz/{teamId} {
+        function reinfTeamOf(uid) {
+          return battlePlayerDoc(uid).get("reinfTeamId", "");
+        }
+
+        function reinfObserver(uid) {
+          return exists(
+            /databases/$(database)/documents/rooms/$(roomId)/observers/$(uid)
+          )
+            || battlePlayerDoc(uid).get("observer", false) == true
+            || battlePlayerDoc(uid).get("role", "player") == "observer";
+        }
+
+        function validBlitzTeam() { return teamId in ["a", "b"]; }
+
+        // Чтение: ведущий и наблюдатель — оба документа; участник — только свой.
+        allow read: if validBlitzTeam()
+          && (isRoomHost()
+            || reinfObserver(request.auth.uid)
+            || (inRoomAsPlayer() && reinfTeamOf(request.auth.uid) == teamId));
+
+        // Запись: только ведущий, только своя команда, только известные поля.
+        allow create, update: if validBlitzTeam()
+          && isRoomHost()
+          && request.resource.data.get("teamId", "") == teamId
+          && request.resource.data.keys().hasOnly(
+            ["teamId", "format", "questions", "reveals", "questionCount", "updatedAt"]);
+
+        allow delete: if false;
+      }
       match /reactions/{reactorId} {
         // Реакции: участник и наблюдатель пишут только свой документ и
         // не чаще раза в секунду (request.time > at + 1 с, сравнение в
