@@ -13,7 +13,7 @@
 // двойной клик или две вкладки не продвинут занятие дважды.
 import {
   db, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where,
-  runTransaction, serverTimestamp, onSnapshot, writeBatch
+  runTransaction, serverTimestamp, onSnapshot
 } from "../shared/firebase.js";
 import { State, isStaff } from "./auth.js";
 import { createRoom, getRoom, getRoomHistory } from "./rooms.js";
@@ -195,34 +195,74 @@ export async function startFinalRoom({ entryCode, test, profile }) {
 // Материализация вопросов закрепления в опубликованный тест.
 export const reinforcementTestDocId = (lessonId) => "reinforce__" + String(lessonId || "").replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
 
-async function materializeReinforcementTest({ plan, lessonId, entry }) {
+// Потеря резерва при подготовке — НЕ сбой, а сигнал «владение ушло другому
+// вызову». startReinforcementRoom ловит его и безопасно выходит с кодом
+// комнаты, не меняя документы нового владельца и не снимая его резерв —
+// так потеря владения не спутывается с настоящим сбоем (ошибка сети,
+// прав), который обязан снять резерв и проброситься наружу.
+class PrepOwnershipLost extends Error {
+  constructor() {
+    super("Подготовкой закрепления владеет другой вызов.");
+    this.code = "prep-lost";
+  }
+}
+
+// Fencing внутри транзакции: проверка reinforcementPrep.opId выполняется
+// читком документа комнаты ВНУТРИ транзакции и только ПОСЛЕ всех чтений
+// данных, непосредственно перед записями. В настоящей Firestore коммит
+// транзакции конфликтует, если прочитанный документ изменился, — транзакция
+// перечитывается и проверка уже видит чужой opId (или новый запуск), после
+// чего записи не выполняются. Отдельная проверка перед setDoc()/writeBatch()
+// такой гарантии не даёт: между ней и записью владение могло уйти.
+// opId не передан (внешний вызов saveReinforcementTeams) — проверка
+// пропускается, контракт для остальных вызывающих участков не меняется.
+async function assertPrepOwner(tx, ref, opId) {
+  if (!opId) return;
+  const snap = await tx.get(ref);
+  const run = snap.data()?.lesson;
+  if (!run || run.reinforcementStarted || run.reinforcementRoomCode || run.reinforcementPrep?.opId !== opId) {
+    throw new PrepOwnershipLost();
+  }
+}
+
+async function materializeReinforcementTest({ plan, lessonId, entry, opId }) {
   const questions = plan.reinforcement?.questions || [];
   if (!questions.length) throw fail("В сценарии нет вопросов закрепления.", "validation");
   const testId = reinforcementTestDocId(lessonId || entry);
   const { publicTest, keys } = splitForStorage({ id: testId, title: plan.topic ? "Закрепление: " + plan.topic : "Закрепление материала", description: "Вопросы закрепления из сценария занятия. Редактируются в сценарии.", questions, settings: emptyTest().settings, mode: "self" });
   const uid = State?.user?.uid;
   if (!uid) throw fail("Нужно войти в аккаунт.");
+  const ref = roomRef(entry);
   const testRef = doc(db, "tests", testId);
-  const existing = await getDoc(testRef);
-  if (!existing.exists()) {
-    await setDoc(testRef, { ...publicTest, id: testId, authorId: uid, orgId: State?.profile?.orgId, status: "draft", version: 1, createdAt: serverTimestamp(), publishedAt: null, updatedAt: serverTimestamp() });
-  }
-  await updateDoc(testRef, { ...publicTest, status: "published", updatedAt: serverTimestamp() });
-  // Ключи
   const keysRef = doc(db, "testKeys", testId);
-  const keysSnap = await getDoc(keysRef);
-  if (!keysSnap.exists()) {
-    await setDoc(keysRef, { authorId: uid, orgId: State?.profile?.orgId, items: keys, version: 1, updatedAt: serverTimestamp() });
-  } else {
-    await setDoc(keysRef, { items: keys, updatedAt: serverTimestamp() }, { merge: true });
-  }
-  return { ...publicTest, id: testId, status: "published" };
+  // Публикация теста и его ключей — одна транзакция: проверка владельца
+  // (opId) и обе записи атомарны, окна для гонки между ними нет. Итоговый
+  // документ совпадает с прежним порядком draft → published.
+  return runTransaction(db, async (tx) => {
+    // Все чтения — до записей (правило Firestore-транзакций).
+    const existing = await tx.get(testRef);
+    const keysSnap = await tx.get(keysRef);
+    // Последнее чтение — проверка резерва: при потере владения записи не
+    // выполняются, а вызов завершается как «владелец другой».
+    await assertPrepOwner(tx, ref, opId);
+    if (!existing.exists()) {
+      tx.set(testRef, { ...publicTest, id: testId, authorId: uid, orgId: State?.profile?.orgId, status: "published", version: 1, createdAt: serverTimestamp(), publishedAt: null, updatedAt: serverTimestamp() });
+    } else {
+      tx.update(testRef, { ...publicTest, status: "published", updatedAt: serverTimestamp() });
+    }
+    if (!keysSnap.exists()) {
+      tx.set(keysRef, { authorId: uid, orgId: State?.profile?.orgId, items: keys, version: 1, updatedAt: serverTimestamp() });
+    } else {
+      tx.set(keysRef, { items: keys, updatedAt: serverTimestamp() }, { merge: true });
+    }
+    return { ...publicTest, id: testId, status: "published" };
+  });
 }
 
 // Материализация вопросов закрепления в раздельном формате (по командам).
 // Вопросы команды A и команды B хранятся отдельно — публичный документ tests/ не создается,
 // ключи пишутся в закрытый testKeys/{testId} с полiem teamSets.
-async function materializeReinforcementBlitz({ plan, lessonId, entry }) {
+async function materializeReinforcementBlitz({ plan, lessonId, entry, opId }) {
   const teamQuestions = plan.reinforcement?.teamQuestions || { a: [], b: [] };
   const questionsA = teamQuestions.a || [];
   const questionsB = teamQuestions.b || [];
@@ -236,20 +276,30 @@ async function materializeReinforcementBlitz({ plan, lessonId, entry }) {
   const { publicTest: publicA, keys: keysA } = splitForStorage({ id: testId, title: title + " (команда A)", description: description, questions: questionsA, settings: emptySettings, mode: "self" });
   const { publicTest: publicB, keys: keysB } = splitForStorage({ id: testId, title: title + " (команда B)", description: description, questions: questionsB, settings: emptySettings, mode: "self" });
   // НЕ создавать и НЕ обновлять публичный документ tests/{testId}
-  // Ключи ответов: обновить закрытый testKeys/{testId} через setDoc с merge
+  // Ключи ответов и документы blitz/{a|b} пишутся одной транзакцией с
+  // проверкой владельца (opId): либо всё вместе, либо ничего.
+  const ref = roomRef(entry);
   const keysRef = doc(db, "testKeys", testId);
-  await setDoc(keysRef, { authorId: State?.user?.uid, orgId: State?.profile?.orgId, teamSets: { a: keysA, b: keysB }, version: 1, updatedAt: serverTimestamp() }, { merge: true });
-  // Документы rooms/{entry}/blitz/{a|b}: setDoc с полями format:"separate", questions: publicTest.questions, reveals:{}, questionCount:n
   const n = questionsA.length;
-  await setDoc(doc(db, "rooms", entry, "blitz", "a"), {
-    teamId: "a", format: "separate", questions: publicA.questions, reveals: {}, questionCount: n,
-    updatedAt: serverTimestamp()
-  }, { merge: false });
-  await setDoc(doc(db, "rooms", entry, "blitz", "b"), {
-    teamId: "b", format: "separate", questions: publicB.questions, reveals: {}, questionCount: n,
-    updatedAt: serverTimestamp()
-  }, { merge: false });
-  return { id: testId, questionCount: n, questionsByTeam: { a: publicA.questions, b: publicB.questions } };
+  const blitzA = doc(db, "rooms", entry, "blitz", "a");
+  const blitzB = doc(db, "rooms", entry, "blitz", "b");
+  return runTransaction(db, async (tx) => {
+    // Чтения — до записей: документ ключей (merge) и комната (fencing).
+    await tx.get(keysRef);
+    await assertPrepOwner(tx, ref, opId);
+    tx.set(keysRef, { authorId: State?.user?.uid, orgId: State?.profile?.orgId, teamSets: { a: keysA, b: keysB }, version: 1, updatedAt: serverTimestamp() }, { merge: true });
+    // Документы rooms/{entry}/blitz/{a|b}: поля format:"separate",
+    // questions: publicTest.questions, reveals:{}, questionCount:n.
+    tx.set(blitzA, {
+      teamId: "a", format: "separate", questions: publicA.questions, reveals: {}, questionCount: n,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(blitzB, {
+      teamId: "b", format: "separate", questions: publicB.questions, reveals: {}, questionCount: n,
+      updatedAt: serverTimestamp()
+    });
+    return { id: testId, questionCount: n, questionsByTeam: { a: publicA.questions, b: publicB.questions } };
+  });
 }
 
 // Очистка прошлой попытки перед новым тестом в этой же комнате: ответы всех
@@ -258,7 +308,8 @@ async function materializeReinforcementBlitz({ plan, lessonId, entry }) {
 // сети запуск закрепления занимал минуты. Пакет атомарен, повтор после сбоя
 // безопасен (удалённое повторно не удаляется, обнулённое остаётся нулём).
 const CLEAR_BATCH = 400;
-async function clearPreviousAttempt(entry) {
+async function clearPreviousAttempt(entry, opId) {
+  const ref = roomRef(entry);
   const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
   const perPlayer = await Promise.all(playersSnap.docs.map(async (player) => {
     const ansSnap = await getDocs(query(collection(db, "rooms", entry, "players", player.id, "answers")));
@@ -273,11 +324,18 @@ async function clearPreviousAttempt(entry) {
     }))
   ];
   for (let i = 0; i < ops.length; i += CLEAR_BATCH) {
-    const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + CLEAR_BATCH)) {
-      if (op.kind === "delete") batch.delete(op.ref); else batch.update(op.ref, op.data);
-    }
-    await batch.commit();
+    const slice = ops.slice(i, i + CLEAR_BATCH);
+    // Каждый пакет — отдельная транзакция: сначала чтение комнаты и
+    // проверка opId, затем операции пакета. При потере резерва транзакция
+    // бросает PrepOwnershipLost — цикл прерывается немедленно, следующие
+    // пакеты не выполняются, а ответы, созданные новым владельцем после
+    // своего запуска, в список уже не попали.
+    await runTransaction(db, async (tx) => {
+      await assertPrepOwner(tx, ref, opId);
+      for (const op of slice) {
+        if (op.kind === "delete") tx.delete(op.ref); else tx.update(op.ref, op.data);
+      }
+    });
   }
 }
 
@@ -287,6 +345,38 @@ async function clearPreviousAttempt(entry) {
 // не создаётся: roomHistory входного теста уже создан и неизменяем, а
 // раскрытия вопросов rules-ом переписать нельзя — поэтому новая попытка
 // пишет раскрытия под новым id с префиксом revealNs.
+
+// Конкурентный запуск: подготовка (запись reinfTeamId, материализация
+// вопросов, очистка прошлой попытки) — разрушающие операции, и право на них
+// резервируется атомарно в транзакции ДО первой из них. Резерв живёт в
+// lesson.reinforcementPrep { opId, startedAt }; параллельный вызов видит
+// свежий чужой резерв (или уже установленный reinforcementStarted) и выходит
+// с кодом комнаты, ничего не очищая и не создавая — как раньше при
+// «кто-то успел» в финальной транзакции.
+// Дальше резерв охраняется fencing-ом (см. assertPrepOwner): проверка opId
+// и сама запись выполняются в одной транзакции, поэтому между ней и записью
+// нет окна, в котором старый владелец успел бы переписать документы нового.
+// Если подготовка шла дольше PREP_TTL_MS и резерв перехвачен, старый вызов
+// получает PrepOwnershipLost и выходит с кодом комнаты, ничего не записав.
+// Восстановление: при ошибке подготовки резерв снимается в catch; если
+// приложение закрылось посередине — резерв устаревает через PREP_TTL_MS, и
+// следующий вызов перехватывает его (вечной блокировки нет). Старые комнаты
+// без поля резерва не имеют — проверка читает его как отсутствующее.
+const PREP_TTL_MS = 5 * 60 * 1000;
+
+// Снимает резерв, если он всё ещё наш. Best-effort: не подменяет собой
+// исходную ошибку подготовки (при сбое резерв снимет TTL).
+async function releaseReinforcementPrep(ref, opId) {
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const run = snap.data()?.lesson;
+      if (!run || run.reinforcementPrep?.opId !== opId) return;
+      tx.update(ref, { lesson: { ...run, reinforcementPrep: null }, updatedAt: serverTimestamp() });
+    });
+  } catch { /* подготовка уже прервана: резерв перехватит TTL */ }
+}
+
 export async function startReinforcementRoom({ entryCode, plan, lessonId, profile }) {
   requireOnline("Нет подключения к интернету. Закрепление не запущено.");
   const p = normalizePlan(plan);
@@ -319,42 +409,82 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
   const battleTeams = teamsFromBattleFields(players);
   if (battleTeams.error) throw fail(battleTeams.error, "validation");
   const teams = battleTeams.teams;
-  // reinfTeamId — только совместимое зеркало состава Battle (см. saveReinforcementTeams):
-  // повторный запуск не меняет состав и не пишет лишних документов.
-  await saveReinforcementTeams({ code: entry, teams });
-  // Материализация вопросов: common — опубликованный тест, вешаемый на комнату;
-  // separate — два документа blitz/{a|b}, тест в комнату не пишется.
+  // Атомарный резерв права на подготовку: до любых записей (состав, вопросы,
+  // очистка ответов). Проигравший параллельный вызов выходит здесь и ничего
+  // не готовит — иначе он мог бы очистить ответы, отправленные участниками
+  // после успешного запуска первого вызова.
+  const ref = roomRef(entry);
+  const opId = `prep-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const reserved = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw fail("Комната не найдена.");
+    const run = snap.data().lesson;
+    if (!run) throw fail("Это не комната занятия.");
+    if (run.reinforcementStarted || run.reinforcementRoomCode) return false; // уже запущено
+    const prep = run.reinforcementPrep;
+    // Свежий чужой резерв — подготовка уже идёт: второму вызову нечего делать.
+    if (prep && Date.now() - (Number(prep.startedAt) || 0) < PREP_TTL_MS) return false;
+    // Перехват устаревшего резерва (приложение закрылось посередине подготовки).
+    tx.update(ref, { lesson: { ...run, reinforcementPrep: { opId, startedAt: Date.now() } }, updatedAt: serverTimestamp() });
+    return true;
+  });
+  if (!reserved) return entry;
+  // Подготовка идёт только у держателя резерва; при ошибке резерв снимается,
+  // чтобы следующий запуск не ждал устаревания (без вечной блокировки).
+  // Подготовка может длиться дольше PREP_TTL_MS: тогда резерв перехватывает
+  // другой вызов, и старый владелец обязан прекратиться. Поэтому проверка
+  // opId выполняется fencing-ом ВНУТРИ транзакции каждой защищаемой записи
+  // (см. assertPrepOwner): потерявший владение вызов получает
+  // PrepOwnershipLost, безопасно выходит с кодом комнаты — не пишет состав,
+  // вопросы и не очищает ответы нового владельца.
   let publicTest = null;
   let testId = "";
   let testTitle = "";
   let questionCount = 0;
-  if (format === "common") {
-    publicTest = await materializeReinforcementTest({ plan: p, lessonId, entry });
-    questionCount = publicTest.questions.length;
-    testId = publicTest.id;
-    testTitle = publicTest.title || "";
-  } else {
-    const blitz = await materializeReinforcementBlitz({ plan: p, lessonId, entry });
-    questionCount = blitz.questionCount;
-    testId = blitz.id;
-    testTitle = p.topic ? "Закрепление: " + p.topic : "Закрепление материала";
+  try {
+    // reinfTeamId — только совместимое зеркало состава Battle (см. saveReinforcementTeams):
+    // повторный запуск не меняет состав и не пишет лишних документов.
+    await saveReinforcementTeams({ code: entry, teams, opId });
+    // Материализация вопросов: common — опубликованный тест, вешаемый на комнату;
+    // separate — два документа blitz/{a|b}, тест в комнату не пишется.
+    if (format === "common") {
+      publicTest = await materializeReinforcementTest({ plan: p, lessonId, entry, opId });
+      questionCount = publicTest.questions.length;
+      testId = publicTest.id;
+      testTitle = publicTest.title || "";
+    } else {
+      const blitz = await materializeReinforcementBlitz({ plan: p, lessonId, entry, opId });
+      questionCount = blitz.questionCount;
+      testId = blitz.id;
+      testTitle = p.topic ? "Закрепление: " + p.topic : "Закрепление материала";
+    }
+    // Ответы и очки входного теста в этой же комнате — удаляем до новой попытки,
+    // иначе прошлые ответы останутся в зачёте закрепления.
+    await clearPreviousAttempt(entry, opId);
+  } catch (err) {
+    // Потеря резерва — не сбой: подготовкой владеет другой вызов и закончит
+    // её сам. Выходим с кодом комнаты, ничего не записывая и не снимая
+    // чужой резерв; настоящая ошибка (сеть, права) идёт дальше — резерв
+    // снимется, только если он всё ещё наш.
+    if (err instanceof PrepOwnershipLost) return entry;
+    await releaseReinforcementPrep(ref, opId);
+    throw err;
   }
-  // Ответы и очки входного теста в этой же комнате — удаляем до новой попытки,
-  // иначе прошлые ответы останутся в зачёте закрепления.
-  await clearPreviousAttempt(entry);
   // Порядок — идентичный: иначе к вопросам закрепления применилась бы
   // перестановка вопросов входного теста.
   const order = Array.from({ length: questionCount }, (_, i) => i);
   // questionSec: своё время на вопрос только если оно задано (0 наследует
   // время входного теста — поле не пишется).
   const questionSec = Number(p.reinforcement.questionSec);
-  const ref = roomRef(entry);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw fail("Комната не найдена.");
     const run = snap.data().lesson;
     if (!run) throw fail("Это не комната занятия.");
     if (run.reinforcementStarted || run.reinforcementRoomCode) return entry; // кто-то успел
+    // Резерв перехвачен по TTL — подготовкой владеет другой вызов: наша
+    // работа не должна переписать его состояние.
+    if (run.reinforcementPrep?.opId !== opId) return entry;
     tx.update(ref, {
       ...(format === "common" ? { test: publicTest } : {}),
       testId, testTitle, questionCount,
@@ -365,7 +495,7 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
       liveState: "waiting", phase: "idle", currentQuestion: -1, currentQuestionId: "",
       qStartedAt: null, qStarts: {}, autoStartedAt: null, autoEndedAt: null,
       revealNs: "r" + Date.now().toString(36),
-      lesson: { ...run, reinforcementStarted: Date.now(), reinforcementFormat: format },
+      lesson: { ...run, reinforcementStarted: Date.now(), reinforcementFormat: format, reinforcementPrep: null },
       updatedAt: serverTimestamp()
     });
     return entry;
@@ -407,7 +537,7 @@ export async function saveReinforcementResult(code, snapshot) {
 // Состав команд закрепления: reinfTeamId участников комнаты. Пишутся только
 // реально изменившиеся документы (повторный вызов — 0 записей). Наблюдатели и
 // uid вне комнаты не получают команду; если участник в обоих наборах — побеждает «a».
-export async function saveReinforcementTeams({ code, teams }) {
+export async function saveReinforcementTeams({ code, teams, opId = null }) {
   const entry = normalizeRoomCode(code);
   if (!entry) throw fail("Некорректный код комнаты.");
   const ref = roomRef(entry);
@@ -437,9 +567,15 @@ export async function saveReinforcementTeams({ code, teams }) {
     ops.push({ ref: doc(db, "rooms", entry, "players", uid), data: { reinfTeamId: next, updatedAt: serverTimestamp() } });
   }
   for (let i = 0; i < ops.length; i += 400) {
-    const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + 400)) batch.update(op.ref, op.data);
-    await batch.commit();
+    const slice = ops.slice(i, i + 400);
+    // Каждый пакет — отдельная транзакция: проверка владельца (opId) и
+    // запись состава атомарны. При потере резерва — PrepOwnershipLost:
+    // состав нового владельца не перезаписывается, а вызов безопасно
+    // завершается (opId не передан — проверка пропускается, как и раньше).
+    await runTransaction(db, async (tx) => {
+      await assertPrepOwner(tx, ref, opId);
+      for (const op of slice) tx.update(op.ref, op.data);
+    });
   }
   const a = (teams?.a || []).filter(uid => wanted.get(uid) === "a");
   const b = (teams?.b || []).filter(uid => wanted.get(uid) === "b");

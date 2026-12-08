@@ -53,12 +53,22 @@ globalThis.__FB = {
   runTransaction: async (_db, fn) => {
     const pending = [];
     const tx = {
-      get: async (ref) => snapOf(ref.path),
-      update: (ref, patch) => pending.push([ref.path, patch]),
-      set: (ref, data) => pending.push([ref.path, data, true])
+      // Чтения идут через getDoc: тесты подключают хуки (пауза/сбой) к
+      // чтениям и внутри транзакции, а не только к внешним getDoc.
+      get: async (ref) => globalThis.__FB.getDoc(ref),
+      update: (ref, patch) => pending.push(["update", ref.path, patch]),
+      set: (ref, data, opts) => pending.push([opts?.merge ? "merge" : "set", ref.path, data]),
+      delete: (ref) => pending.push(["delete", ref.path])
     };
     const result = await fn(tx);
-    for (const [path, data, replace] of pending) store.set(path, replace ? clone(data) : { ...store.get(path), ...clone(data) });
+    // Коммит: операции применяются по порядку и попадают в writes —
+    // тесты считают ими фактические записи (как для writeBatch).
+    for (const [kind, path, data] of pending) {
+      writes.push([kind === "merge" ? "update" : kind, path]);
+      if (kind === "delete") store.delete(path);
+      else if (kind === "set") store.set(path, clone(data));
+      else store.set(path, { ...(store.get(path) || {}), ...clone(data) });
+    }
     return result;
   }
 };
@@ -742,6 +752,9 @@ test("старые сценарии с ownerId/creatorId видны своей �
 
 const Q1 = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
 const reinforcePlan = () => normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q1] } });
+// Тот же сценарий в раздельном формате: материализация идёт в blitz/{a|b}
+// и testKeys, публичный документ tests/ не создаётся.
+const separatePlan = () => normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questionFormat: "separate", teamQuestions: { a: [Q1], b: [Q1] } } });
 
 test("закрепление: очистка большого объёма идёт пакетами, ничего не остаётся и баллы обнулены", async () => {
   seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
@@ -787,6 +800,257 @@ test("закрепление: без ранее сохранённой исто�
   store.set(`rooms/${R}/players/u1/answers/0`, { answer: 1 });
   await assert.rejects(lesson.startReinforcementRoom({ entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile }), /ещё не сохранены/);
   assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "ответы входного теста не удалены до сохранения его истории");
+});
+
+// ---- Конкурентный запуск: атомарный резерв права на подготовку ----
+// Подготовка (reinfTeamId, материализация вопросов, очистка ответов) идёт
+// ровно у одного вызова: право резервируется в lesson.reinforcementPrep ДО
+// первой записи, проигравший параллельный вызов выходит без единой записи.
+
+const startArgs = () => ({ entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile });
+
+function seedRaceRoom(extra = {}) {
+  seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 }, ...extra });
+  store.set("roomHistory/" + R, { code: R, entry: true });
+  battleTeams({ u1: "a", u2: "b" });
+  store.set(`rooms/${R}/players/u1/answers/0`, { answer: 1 });
+  store.set(`rooms/${R}/scores/u1`, { uid: "u1", name: "Игрок", score: 55, max: 80, correctCount: 6 });
+}
+
+const answerDeletes = () => writes.filter(([k, p]) => k === "delete" && String(p).includes("/answers/")).length;
+// Фактические записи опубликованного теста: коммит транзакции материализации.
+const testWrites = () => writes.filter(([, p]) => p === "tests/reinforce__P9").length;
+// Снимок документов, которые готовит запуск: тест, ключи, blitz и состав.
+const prepSnapshot = () => JSON.parse(JSON.stringify({
+  test: store.get("tests/reinforce__P9") ?? null,
+  keys: store.get("testKeys/reinforce__P9") ?? null,
+  blitzA: store.get(`rooms/${R}/blitz/a`) ?? null,
+  blitzB: store.get(`rooms/${R}/blitz/b`) ?? null,
+  teams: ["u1", "u2"].map((uid) => store.get(`rooms/${R}/players/${uid}`)?.reinfTeamId ?? null)
+}));
+
+test("конкуренция: из двух одновременных запусков готовит только один; после старта ответы не очищаются", async () => {
+  seedRaceRoom();
+  const origGetDoc = globalThis.__FB.getDoc;
+  let reached, release;
+  const reachedP = new Promise((r) => { reached = r; });
+  const gate = new Promise((r) => { release = r; });
+  const noReach = new Promise((_, rej) => {
+    const t = setTimeout(() => rej(new Error("первая подготовка не дошла до барьера")), 5000);
+    if (t.unref) t.unref();
+  });
+  let paused = false;
+  // Барьер: первая подготовка останавливается ВНУТРИ транзакции
+  // материализации вопросов (право на запуск уже резервировано, очистки ещё
+  // не было) — на чтении данных, до проверки владельца и до её записей.
+  globalThis.__FB.getDoc = async (ref) => {
+    const snap = await origGetDoc(ref);
+    if (!paused && String(ref.path).startsWith("tests/reinforce__")) {
+      paused = true;
+      reached();
+      await gate;
+    }
+    return snap;
+  };
+  let first;
+  try {
+    first = lesson.startReinforcementRoom(startArgs());
+    await Promise.race([reachedP, noReach]); // первая подготовка приостановлена
+    // Второй вызов стартует ДО завершения первого.
+    assert.equal(await lesson.startReinforcementRoom(startArgs()), R, "второй вызов возвращает код комнаты");
+    const run = store.get(`rooms/${R}`).lesson;
+    assert.equal(run.reinforcementStarted, undefined, "пока первая готовит — запуска ещё нет");
+    assert.ok(run.reinforcementPrep?.opId, "право на запуск зарезервировано атомарно");
+    assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "второй вызов не очистил ответы");
+    assert.ok(!store.has("tests/reinforce__P9"), "второй вызов не материализовал вопросы");
+    assert.equal(testWrites(), 0, "материализация не выполнялась повторно");
+    assert.equal(answerDeletes(), 0, "очистка ещё не выполнялась (и не начата вторым вызовом)");
+  } finally {
+    release();
+    globalThis.__FB.getDoc = origGetDoc;
+    if (first) first.catch(() => {});
+  }
+  assert.equal(await first, R, "первая подготовка завершилась успешно");
+  const room = store.get(`rooms/${R}`);
+  assert.ok(room.lesson.reinforcementStarted > 0, "закрепление запущено");
+  assert.equal(room.lesson.reinforcementPrep, null, "после успеха резерв снят");
+  assert.equal(testWrites(), 1, "материализация ровно один раз");
+  assert.equal(answerDeletes(), 1, "ответы входного теста удалены ровно один раз");
+  assert.ok(!store.has(`rooms/${R}/players/u1/answers/0`), "старые ответы очищены");
+
+  // После успешного старта участники отвечают на НОВЫЙ тест: повторный
+  // вызов не должен удалять эти ответы.
+  const ns = store.get(`rooms/${R}`).revealNs;
+  store.set(`rooms/${R}/players/u1/answers/${ns}_0`, { answer: 0, fresh: true });
+  const deletesBefore = answerDeletes();
+  assert.equal(await lesson.startReinforcementRoom(startArgs()), R);
+  assert.equal(store.get(`rooms/${R}/players/u1/answers/${ns}_0`)?.fresh, true, "ответ нового теста не удалён");
+  assert.equal(answerDeletes(), deletesBefore, "повторный вызов ничего не удалял");
+  assert.equal(store.get(`rooms/${R}`).revealNs, ns, "пространство раскрытий не меняется");
+  assert.equal(store.get(`rooms/${R}`).lesson.reinforcementStarted, room.lesson.reinforcementStarted, "время старта не переписано");
+});
+
+test("конкуренция: свежий чужой резерв блокирует запуск — второй вызов не готовит и не очищает", async () => {
+  seedRaceRoom({ reinforcementPrep: { opId: "prep-other", startedAt: Date.now() } });
+  assert.equal(await lesson.startReinforcementRoom(startArgs()), R, "проигравший возвращает код комнаты");
+  const run = store.get(`rooms/${R}`).lesson;
+  assert.equal(run.reinforcementStarted, undefined, "закрепление не запущено чужим резервом");
+  assert.equal(run.reinforcementPrep.opId, "prep-other", "чужой резерв не перехвачен");
+  assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "ответы не очищены");
+  assert.ok(!store.has("tests/reinforce__P9"), "вопросы не материализованы");
+  assert.equal(writes.length, 0, "проигравший не сделал ни одной записи");
+});
+
+test("конкуренция: устаревший резерв прерванного запуска перехватывается — вечной блокировки нет", async () => {
+  // Приложение закрылось посередине подготовки: резерв остался, но давно
+  // устарел (старше PREP_TTL_MS) — следующий запуск должен его перехватить.
+  seedRaceRoom({ reinforcementPrep: { opId: "prep-dead", startedAt: Date.now() - 60 * 60 * 1000 } });
+  assert.equal(await lesson.startReinforcementRoom(startArgs()), R);
+  const run = store.get(`rooms/${R}`).lesson;
+  assert.ok(run.reinforcementStarted > 0, "закрепление запущено после перехвата");
+  assert.equal(run.reinforcementPrep, null, "резерв снят после успеха");
+  assert.ok(!store.has(`rooms/${R}/players/u1/answers/0`), "очистка прошла");
+  assert.ok(store.has("tests/reinforce__P9"), "вопросы материализованы");
+});
+
+test("конкуренция: ошибка во время подготовки снимает резерв — повторный запуск проходит сразу", async () => {
+  seedRaceRoom();
+  const origGetDoc = globalThis.__FB.getDoc;
+  let failOnce = true;
+  // Сбой на чтении документа теста ВНУТРИ транзакции материализации:
+  // транзакция откатывается целиком (теста и ключей нет), резерв снимается.
+  globalThis.__FB.getDoc = async (ref) => {
+    if (failOnce && String(ref.path).startsWith("tests/reinforce__")) {
+      failOnce = false;
+      throw new Error("сеть оборвалась");
+    }
+    return origGetDoc(ref);
+  };
+  try {
+    await assert.rejects(() => lesson.startReinforcementRoom(startArgs()), /сеть оборвалась/);
+  } finally {
+    globalThis.__FB.getDoc = origGetDoc;
+  }
+  const afterFail = store.get(`rooms/${R}`).lesson;
+  assert.ok(afterFail.reinforcementPrep == null, "резерв снят после ошибки — блокировки нет");
+  assert.equal(afterFail.reinforcementStarted, undefined, "закрепление не запущено");
+  assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "очистка не выполнялась: ответы целы");
+  assert.ok(!store.has("tests/reinforce__P9"), "недооформленный тест не создан");
+  assert.ok(!store.has("testKeys/reinforce__P9"), "недооформленные ключи не созданы");
+  // Повторный запуск сразу успешен — ждать устаревания резерва не нужно.
+  assert.equal(await lesson.startReinforcementRoom(startArgs()), R);
+  const run = store.get(`rooms/${R}`).lesson;
+  assert.ok(run.reinforcementStarted > 0, "закрепление запущено повторным вызовом");
+  assert.equal(run.reinforcementPrep, null);
+  assert.ok(!store.has(`rooms/${R}/players/u1/answers/0`), "ответы очищены при успехе");
+});
+
+// Сценарий потери резерва: A приостановлена ПЕРЕД защищённой
+// транзакционной записью — в транзакции материализации (pauseAt="materialize":
+// чтение данных, до проверки владельца и до её записей), на чтении состава
+// для reinfTeamId (pauseAt="teams": резерв взят, записей ещё нет) или на
+// чтении состава в очистке (pauseAt="clear": вопросы материализованы,
+// транзакция очистки не начиналась). Резерв A устаревает, B перехватывает
+// его и успешно запускает закрепление. После возобновления транзакция A
+// обязана увидеть потерю владения и не выполнить ни одной записи поверх
+// данных B.
+async function raceLostOwner(format, pauseAt) {
+  seedRaceRoom();
+  const args = () => ({ entryCode: R, plan: format === "separate" ? separatePlan() : reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile });
+  const origGetDoc = globalThis.__FB.getDoc;
+  const origGetDocs = globalThis.__FB.getDocs;
+  let reached, release;
+  const reachedP = new Promise((r) => { reached = r; });
+  const gate = new Promise((r) => { release = r; });
+  const noReach = new Promise((_, rej) => {
+    const t = setTimeout(() => rej(new Error("A не приостановилась перед защищённой записью")), 5000);
+    if (t.unref) t.unref();
+  });
+  let paused = false;
+  const materializedNow = () => (format === "separate" ? store.has(`rooms/${R}/blitz/a`) : store.has("tests/reinforce__P9"));
+  if (pauseAt === "materialize") {
+    // Чтение данных в транзакции материализации (common: тест, separate:
+    // ключи) — до чтения владельца (fencing) и до какой-либо записи A.
+    globalThis.__FB.getDoc = async (ref) => {
+      const snap = await origGetDoc(ref);
+      const p = String(ref.path);
+      if (!paused && (p.startsWith("tests/reinforce__") || p.startsWith("testKeys/reinforce__"))) {
+        paused = true;
+        reached();
+        await gate;
+      }
+      return snap;
+    };
+  } else {
+    // Чтение состава перед транзакцией: "teams" — для reinfTeamId (резерв
+    // уже взят, ни одной защищённой записи ещё нет); "clear" — в очистке
+    // (вопросы уже материализованы, транзакция очистки не начиналась).
+    globalThis.__FB.getDocs = async (q) => {
+      const snap = await origGetDocs(q);
+      const isPlayers = String(q[0].path) === `rooms/${R}/players`;
+      const prep = store.get(`rooms/${R}`)?.lesson?.reinforcementPrep?.opId;
+      const hit = isPlayers && (pauseAt === "teams" ? Boolean(prep) && !materializedNow() : materializedNow());
+      if (!paused && hit) {
+        paused = true;
+        reached();
+        await gate;
+      }
+      return snap;
+    };
+  }
+  let first;
+  try {
+    first = lesson.startReinforcementRoom(args());
+    await Promise.race([reachedP, noReach]);
+    // A приостановлена до проверки владельца: резерв ещё её, очистки не было.
+    assert.ok(store.has(`rooms/${R}/players/u1/answers/0`), "очистка A ещё не выполнялась");
+    assert.ok(store.get(`rooms/${R}`).lesson.reinforcementPrep?.opId, "резерв A на месте");
+    // Подготовка A длилась дольше PREP_TTL_MS — резерв устаревает.
+    const atPause = store.get(`rooms/${R}`);
+    store.set(`rooms/${R}`, {
+      ...atPause,
+      lesson: { ...atPause.lesson, reinforcementPrep: { ...atPause.lesson.reinforcementPrep, startedAt: Date.now() - 6 * 60 * 1000 } }
+    });
+    // B перехватывает устаревший резерв и успешно запускает закрепление.
+    assert.equal(await lesson.startReinforcementRoom(args()), R);
+    const afterB = store.get(`rooms/${R}`);
+    assert.ok(afterB.lesson.reinforcementStarted > 0, "B запустил закрепление");
+    assert.equal(afterB.lesson.reinforcementPrep, null, "резерв B снят после успеха");
+    const snapshotB = prepSnapshot(); // вопросы/ключи/blitz и состав B
+    // Участники уже отвечают на тест B, у новой попытки есть баллы.
+    store.set(`rooms/${R}/players/u1/answers/${afterB.revealNs}_0`, { answer: 0, fresh: true });
+    store.set(`rooms/${R}/scores/u1`, { uid: "u1", name: "Игрок", score: 12, max: 20, correctCount: 2 });
+    const deletesBefore = answerDeletes();
+    const writesBefore = writes.length;
+    // A продолжает выполнение после потери резерва.
+    release();
+    assert.equal(await first, R, "A безопасно прекратилась с кодом комнаты, без ошибки");
+    const afterA = store.get(`rooms/${R}`);
+    assert.equal(afterA.lesson.reinforcementStarted, afterB.lesson.reinforcementStarted, "запуск B не переписан");
+    assert.equal(afterA.revealNs, afterB.revealNs, "пространство раскрытий B не тронуто");
+    assert.deepEqual(prepSnapshot(), snapshotB, "тест, ключи, blitz и состав B не изменены A");
+    assert.equal(writes.length, writesBefore, "A не сделала ни одной записи после потери резерва");
+    assert.equal(answerDeletes(), deletesBefore, "очистку выполнял только B: A ответы не удалял");
+    assert.ok(store.get(`rooms/${R}/players/u1/answers/${afterB.revealNs}_0`)?.fresh, "новые ответы B не удалены A");
+    assert.deepEqual(store.get(`rooms/${R}/scores/u1`), { uid: "u1", name: "Игрок", score: 12, max: 20, correctCount: 2 }, "баллы новой попытки B не обнулены A");
+  } finally {
+    release();
+    globalThis.__FB.getDoc = origGetDoc;
+    globalThis.__FB.getDocs = origGetDocs;
+    if (first) first.catch(() => {});
+  }
+}
+
+test("конкуренция: потеря резерва по TTL останавливает старого владельца до очистки", async () => {
+  // Оба формата материализации (общий тест и blitz) × три точки паузы:
+  // перед транзакцией состава, в транзакции материализации и перед очисткой.
+  for (const format of ["common", "separate"]) {
+    for (const pauseAt of ["teams", "materialize", "clear"]) {
+      store.clear();
+      writes.length = 0;
+      await raceLostOwner(format, pauseAt);
+    }
+  }
 });
 
 // ---- Результат закрепления: приватность и попадание в отчёт ----
