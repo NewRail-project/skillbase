@@ -18,6 +18,9 @@ export const QUESTION_TYPE_MULTIPLE = "multiple";
 
 export const DEFAULT_BATTLE_SETTINGS = Object.freeze({
   minPlayers: 8,
+  // Не отправлять участников в резерв: при нечётном числе команды различаются
+  // на одного игрока (9 → 5/4, 11 → 6/5). Выключено — прежнее поведение.
+  noReserve: false,
   reconnectMs: 60 * 1000,
   captainTiebreakSeconds: 15,
   teamworkThreshold: 0.8,
@@ -180,13 +183,28 @@ export function resolveCaptainsAfterDuel(pick, duelWinners = []) {
 // Капитаны фиксируются в A/B; остальные случайно делятся поровну.
 // При нечётном общем числе один лишний уходит в общий резерв.
 // Роль «наблюдатель» вызывающий код должен исключить заранее.
-export function buildRoster({ memberIds = [], captains, rng = Math.random, minPlayers = DEFAULT_BATTLE_SETTINGS.minPlayers } = {}) {
+export function buildRoster({ memberIds = [], captains, rng = Math.random, minPlayers = DEFAULT_BATTLE_SETTINGS.minPlayers, noReserve = false } = {}) {
   const all = [...new Set(memberIds)];
   if (all.length < minPlayers) return { error: `Для битвы нужно минимум ${minPlayers} участников.` };
   if (!captains?.a || !captains?.b || captains.a === captains.b) return { error: "Нужны два разных капитана." };
   if (!all.includes(captains.a) || !all.includes(captains.b)) return { error: "Капитан не входит в список участников." };
 
   const rest = shuffle(all.filter((uid) => uid !== captains.a && uid !== captains.b), rng);
+  if (noReserve === true) {
+    // Все участники играют: при нечётном числе команда A на одного больше (9 → 5/4).
+    const perA = Math.ceil(all.length / 2);
+    return {
+      roster: {
+        captains: { a: captains.a, b: captains.b },
+        teams: { a: [captains.a, ...rest.slice(0, perA - 1)], b: [captains.b, ...rest.slice(perA - 1)] },
+        reserve: [],
+        substituted: [],
+        eliminated: [],
+        availableFrom: {},
+        availableTo: {}
+      }
+    };
+  }
   const activeTotal = all.length - (all.length % 2); // чётное число игроков
   const perTeam = activeTotal / 2;
   const teamA = [captains.a, ...rest.slice(0, perTeam - 1)];

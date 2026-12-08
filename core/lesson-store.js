@@ -23,7 +23,7 @@ import {
   reportPlanOfRun
 } from "./lesson-plan.js";
 import { splitForStorage } from "./test-storage.js";
-import { distributeTeams, fillEmptyTeams } from "./reinforcement-teams.js";
+import { teamsFromBattleFields } from "./reinforcement-teams.js";
 import { encodeRows, decodeRows, encodeTask, decodeTask } from "./practical.js";
 import { emptyTest } from "./test-schema.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "./practical-store.js";
@@ -304,40 +304,24 @@ export async function startReinforcementRoom({ entryCode, plan, lessonId, profil
     if (!hist) throw fail("Результаты входного теста ещё не сохранены: подождите немного и повторите (нужен интернет).", "history");
   }
   const format = p.reinforcement.questionFormat === "separate" ? "separate" : "common";
-  // Одно чтение участников: и ростер для распределения, и уже подтверждённый
-  // состав (reinfTeamId) — раньше по каждому участнику шёл отдельный getDoc.
+  // Состав закрепления — ТОТ ЖЕ, что сформирован в Battle: команда участника —
+  // его teamId в rooms/{entry}/players/{uid} (пишет запуск Battle). Здесь НЕТ
+  // повторного распределения: ни distributeTeams, ни fillEmptyTeams.
   const playersSnap = await getDocs(query(collection(db, "rooms", entry, "players")));
-  const roster = [];
-  const existing = { a: [], b: [] };
-  for (const ps of playersSnap.docs) {
+  const players = playersSnap.docs.map((ps) => {
     const data = ps.data() || {};
-    // Наблюдателей не распределяем — они не играют.
-    if (data.observer === true || data.role === "observer") continue;
-    roster.push({ uid: ps.id, name: data.name || "" });
-    if (data.reinfTeamId === "a") existing.a.push(ps.id);
-    else if (data.reinfTeamId === "b") existing.b.push(ps.id);
-  }
-  // Состав: подтверждённый ранее не пересчитываем; иначе распределяем и пишем
-  // в reinfTeamId участников, чтобы повторный запуск дал тот же состав.
-  let teams;
-  if (existing.a.length || existing.b.length) {
-    teams = { a: [...new Set(existing.a)], b: [...new Set(existing.b)] };
-  } else {
-    teams = distributeTeams({
-      algorithm: p.reinforcement.questionAlgorithm,
-      results: p.reinforcement.initialTestResults,
-      roster,
-      manual: {}
-    }).teams;
-    // Фолбэк: входной тест не дал процентов (initialTestResults пуст или ни
-    // один результат не совпал с ростером) — distributeTeams оставил команды
-    // пустыми, а без команд раздельный закрепление не работает: участник не
-    // получает reinfTeamId и не читает свой документ blitz/{teamId}.
-    // Чередование по ростеру детерминировано, наблюдатели в roster уже
-    // исключены, uid не может попасть в обе команды.
-    teams = fillEmptyTeams({ roster, teams });
-    await saveReinforcementTeams({ code: entry, teams });
-  }
+    return {
+      uid: ps.id, name: data.name || "",
+      observer: data.observer === true || data.role === "observer",
+      teamId: data.teamId
+    };
+  });
+  const battleTeams = teamsFromBattleFields(players);
+  if (battleTeams.error) throw fail(battleTeams.error, "validation");
+  const teams = battleTeams.teams;
+  // reinfTeamId — только совместимое зеркало состава Battle (см. saveReinforcementTeams):
+  // повторный запуск не меняет состав и не пишет лишних документов.
+  await saveReinforcementTeams({ code: entry, teams });
   // Материализация вопросов: common — опубликованный тест, вешаемый на комнату;
   // separate — два документа blitz/{a|b}, тест в комнату не пишется.
   let publicTest = null;

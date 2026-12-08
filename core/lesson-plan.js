@@ -139,7 +139,7 @@ export function normalizePlan(raw) {
     version: PLAN_VERSION,
     topic: clip(raw.topic, 160), subjectName: clip(raw.subjectName, 120),
     materialId: clip(raw.materialId, 120), materialTitle: clip(raw.materialTitle, 160),
-    entryTestId: clip(raw.entryTestId, 120), entryTestTitle: clip(raw.entryTestTitle, 120),
+    entryTestId: clip(raw.entryTestId, 120), entryTestTitle: clip(raw.entryTestTitle, 160),
     finalTestId: clip(raw.finalTestId, 120), finalTestTitle: clip(raw.finalTestTitle, 160),
     stages,
     reinforcement: {

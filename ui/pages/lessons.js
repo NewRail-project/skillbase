@@ -22,7 +22,6 @@ import { serializeTest } from "../../core/import/serializer.js";
 import {
   emptyPlan, normalizePlan, validatePlan, OPTIONAL_STAGES, STAGE_LABEL,
   REINFORCEMENT_QUESTION_FORMAT, REINFORCEMENT_FORMAT_LABEL,
-  TEAM_DISTRIBUTION_ALGORITHM, TEAM_DISTRIBUTION_LABEL,
   DEFAULT_REINFORCEMENT, REINFORCEMENT_SEC_LIMITS
 } from "../../core/lesson-plan.js";
 import { BATTLE_PRESET_LIMITS } from "../../core/battle-logic.js";
@@ -173,18 +172,10 @@ async function editorPage(id) {
   const fmt = validFmts.includes(plan.reinforcement?.questionFormat)
     ? plan.reinforcement.questionFormat
     : REINFORCEMENT_QUESTION_FORMAT.COMMON;
-  const validAlgos = Object.values(TEAM_DISTRIBUTION_ALGORITHM);
-  const algo = validAlgos.includes(plan.reinforcement?.questionAlgorithm)
-    ? plan.reinforcement.questionAlgorithm
-    : TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT;
   const formatSelect = h("select", { id: "ls-reinforce-format" },
     h("option", { value: REINFORCEMENT_QUESTION_FORMAT.COMMON, selected: fmt === REINFORCEMENT_QUESTION_FORMAT.COMMON }, REINFORCEMENT_FORMAT_LABEL[REINFORCEMENT_QUESTION_FORMAT.COMMON]),
     h("option", { value: REINFORCEMENT_QUESTION_FORMAT.SEPARATE, selected: fmt === REINFORCEMENT_QUESTION_FORMAT.SEPARATE }, REINFORCEMENT_FORMAT_LABEL[REINFORCEMENT_QUESTION_FORMAT.SEPARATE]));
   formatSelect.value = fmt;
-  const algoSelect = h("select", { id: "ls-reinforce-algorithm" },
-    h("option", { value: TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT, selected: algo === TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT }, TEAM_DISTRIBUTION_LABEL[TEAM_DISTRIBUTION_ALGORITHM.CORRECT_PERCENT]),
-    h("option", { value: TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN, selected: algo === TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN }, TEAM_DISTRIBUTION_LABEL[TEAM_DISTRIBUTION_ALGORITHM.ODD_EVEN]));
-  algoSelect.value = algo;
   const reinforceSec = num("ls-reinforce-sec", plan.reinforcement?.questionSec ?? DEFAULT_REINFORCEMENT.questionSec);
   reinforceSec.min = "0"; reinforceSec.max = String(REINFORCEMENT_SEC_LIMITS.max); reinforceSec.step = "1";
   const fieldA = h("div", { class: "ls-field" },
@@ -200,16 +191,8 @@ async function editorPage(id) {
     h("div", { class: "ls-field" },
       h("label", { for: "ls-reinforce-format" }, "Формат вопросов"),
       formatSelect),
-    // Выбор алгоритма распределения команд
-    h("div", { class: "ls-field" },
-      h("label", { for: "ls-reinforce-algorithm" }, "Алгоритм распределения"),
-      algoSelect),
-    // Поле для ввода результатов первоначального теста (для алгоритма correct_percent)
-    h("div", { class: "ls-field" },
-      h("label", { for: "ls-initial-test-results" }, "Результаты первоначального теста"),
-      h("textarea", { rows: "3", spellcheck: "false", id: "ls-initial-test-results", "aria-label": "Результаты первоначального теста",
-        placeholder: "Участник1: 85%\nУчастник2: 72%\n..." }),
-      h("small", { class: "form-hint" }, "Введите результаты входного теста для каждого участника (имя и процент). Формат: «Имя: 85%» (по одному на строку).")),
+    // Состав команд закрепления НЕ выбирается здесь: он берётся из Battle (teamId участников).
+    h("p", { class: "form-hint" }, "Команды закрепления — те же, что сформированы в Battle. Распределять участников заново не нужно."),
     // Время на вопрос закрепления: 0 — наследовать время входного теста
     h("div", { class: "ls-field" },
       h("label", { for: "ls-reinforce-sec" }, "Время на вопрос, сек"),
@@ -300,8 +283,10 @@ async function editorPage(id) {
     reinforcement: {
       questions: parseQuiz(reinforceArea.value).questions,
       questionFormat: document.getElementById("ls-reinforce-format")?.value || "common",
-      questionAlgorithm: document.getElementById("ls-reinforce-algorithm")?.value || "correct_percent",
-      initialTestResults: parseInitialTestResults(),
+      // Поля распределения (questionAlgorithm, initialTestResults) больше не
+      // редактируются: сохраняем то, что было в плане, для совместимости.
+      questionAlgorithm: plan.reinforcement?.questionAlgorithm || "correct_percent",
+      initialTestResults: plan.reinforcement?.initialTestResults || [],
       questionSec: Number(reinforceSec.value) || 0,
       teams: plan.reinforcement?.teams || { a: [], b: [] },
       teamQuestions: {
@@ -365,23 +350,3 @@ async function editorPage(id) {
 }
 
 // Парсит строки результатов первоначального теста из текстового поля.
-function parseInitialTestResults() {
-  const textarea = document.getElementById("ls-initial-test-results");
-  if (!textarea) return [];
-  const text = textarea.value || "";
-  if (!text.trim()) return [];
-  // Формат: "Имя: 85%" или просто число процентов через запятую/перенос строки
-  const results = [];
-  const lines = text.split(/\n|;/);
-  for (const line of lines) {
-    const match = line.match(/([^\d]*)\s*(\d{1,3})%?/i);
-    if (match) {
-      const name = (match[1] || "").trim();
-      const pct = Number(match[2]);
-      if (!isNaN(pct) && pct >= 0 && pct <= 100) {
-        results.push({ name, pct });
-      }
-    }
-  }
-  return results;
-}

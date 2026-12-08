@@ -66,6 +66,7 @@ import { subscribeTheme, subscribeSkin } from "../../shared/theme.js";
 import { t as tr, lt } from "../../core/i18n.js";
 import { buildLiveReport } from "../../core/live-report.js";
 import { gradeRoster, journalRows } from "../../core/pair-grade.js";
+import { gradesForSegments } from "../../core/separate-grades.js";
 import {
   journalPanel, reportPanel, reportSection, overviewPanel,
   studentsPanel, recommendationsPanel
@@ -3577,11 +3578,14 @@ function finalDockNode() {
 // Данные итогового экрана: оценки и отчёт строятся один раз на изменение.
 function finalData() {
   const input = liveReportInput();
-  const grades = gradeRoster(input);
   if (separateMode()) {
+    // Раздельные наборы: оценка каждого участника — по ключам его команды.
+    // Общие ключи комнаты здесь не годятся (их нет), поэтому grades считаем по сегментам.
     const segs = liveReportSegments();
+    const grades = gradesForSegments({ segments: segs, positions: input.positions, players: input.players });
     return { input, grades, report: buildLiveReport({ segments: segs }) };
   }
+  const grades = gradeRoster(input);
   return { input, grades, report: buildLiveReport(input) };
 }
 

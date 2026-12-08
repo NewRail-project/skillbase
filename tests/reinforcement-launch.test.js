@@ -73,7 +73,9 @@ test("startReinforcementRoom writes reinforcementFormat and fields", async () =>
     reinforcement: { questions: [{ type: "single", text: "Q?", options: [{ text: "A", correct: true }] }] }
   });
   store.set(`rooms/${R}`, { code: R, lesson: { stage: "reinforcement", planId: "P1" } });
-  store.set(`rooms/${R}/players/u1`, { name: "Player 1" });
+  // Состав Battle: команды A и B записаны в players/{uid}.teamId.
+  store.set(`rooms/${R}/players/u1`, { name: "Player 1", teamId: "a" });
+  store.set(`rooms/${R}/players/u2`, { name: "Player 2", teamId: "b" });
 
   await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P1", profile: globalThis.__SB.profile });
 
@@ -101,7 +103,8 @@ test("startReinforcementRoom format separate", async () => {
     }
   });
   store.set(`rooms/${R}`, { code: R, lesson: { stage: "reinforcement", planId: "P1" } });
-  store.set(`rooms/${R}/players/u1`, { name: "P1", reinfTeamId: "a" });
+  store.set(`rooms/${R}/players/u1`, { name: "P1", teamId: "a" });
+  store.set(`rooms/${R}/players/u2`, { name: "P2", teamId: "b" });
 
   await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P1", profile: globalThis.__SB.profile });
 

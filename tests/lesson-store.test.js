@@ -321,12 +321,16 @@ test("сохранение плана: вопросы закрепления с�
   assert.equal((await lesson.loadLessonPlan(oldId)).stages.reinforcement, false, "старый план: reinforcement === false");
 });
 
+
+// Состав Battle: запуск Battle записывает players/{uid}.teamId (a | b | reserve).
+const battleTeams = (uidToTeam) => { for (const [uid, teamId] of Object.entries(uidToTeam)) store.set(`rooms/${R}/players/${uid}`, { uid, name: uid, teamId }); };
+
 test("вопросы закрепления оживают обычным опубликованным тестом, ключи уйдут в закрытый документ", async () => {
   // Закрепление теперь проходит в той же комнате: входной тест уже
   // завершён, его история сохранена, у участников есть ответы и очки.
   seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
   store.set("roomHistory/" + R, { code: R, entry: true });
-  store.set("rooms/" + R + "/players/u1", { uid: "u1", name: "Игрок" });
+  battleTeams({ u1: "a", u2: "b" });
   store.set("rooms/" + R + "/players/u1/answers/0", { answer: 1 });
   store.set("rooms/" + R + "/players/u1/answers/1", { answer: 0 });
   store.set("rooms/" + R + "/scores/u1", { uid: "u1", name: "Игрок", score: 55, max: 80, correctCount: 6 });
@@ -401,6 +405,7 @@ test("краевой: входной тест завершён, но истор�
 test("краевой: входной тест пропущен — история не нужна, закрепление запускается", async () => {
   seedRoom("reinforcement", { planId: "P9", skipped: { entry_test: 1 } });
   // roomHistory/R намеренно отсутствует: входной тест не проводился.
+  battleTeams({ u1: "a", u2: "b" });
   const Q = { type: "single", text: "Сигнал?", options: [{ text: "Зелёный", correct: true }, { text: "Красный" }], points: 1 };
   const plan = normalizePlan({ topic: "Т", materialId: "m", entryTestId: "e", finalTestId: "f", tasks: { a: task("А"), b: task("Б") }, stages: { material: true, entry_test: true, battle: true, practical: true, reinforcement: true, final_test: true }, reinforcement: { questions: [Q] } });
   const code = await lesson.startReinforcementRoom({ entryCode: R, plan, lessonId: "P9", profile: globalThis.__SB.profile });
@@ -420,6 +425,7 @@ test("краевые: отказы startReinforcementRoom без зависан�
   // empty questions: план валиден, комната есть, materialize бросает,
   // но ДО записи tests (проверка questions.length идёт раньше setDoc).
   seedRoom("reinforcement", { planId: "P9" });
+  battleTeams({ u1: "a", u2: "b" });
   const emptyQuestionsPlan = normalizePlan({ topic: "Т", stages: { reinforcement: true }, reinforcement: { questions: [] } });
   await assert.rejects(
     () => lesson.startReinforcementRoom({ entryCode: R, plan: emptyQuestionsPlan, lessonId: "P9", profile: globalThis.__SB.profile }),
@@ -741,7 +747,7 @@ test("закрепление: очистка большого объёма ид�
   seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
   store.set("roomHistory/" + R, { code: R, entry: true });
   for (let p = 0; p < 3; p++) {
-    store.set(`rooms/${R}/players/p${p}`, { uid: `p${p}`, name: `Игрок ${p}` });
+    store.set(`rooms/${R}/players/p${p}`, { uid: `p${p}`, name: `Игрок ${p}`, teamId: p === 1 ? "b" : "a" });
     store.set(`rooms/${R}/scores/p${p}`, { uid: `p${p}`, name: `Игрок ${p}`, score: 50, max: 80, correctCount: 6, streak: 2, bestStreak: 4, trail: "++" });
     for (let a = 0; a < 250; a++) store.set(`rooms/${R}/players/p${p}/answers/${a}`, { answer: 1 });
   }
@@ -761,7 +767,7 @@ test("закрепление: очистка большого объёма ид�
 test("закрепление: быстрые повторные нажатия не дают двойного запуска, а ответы нового теста не стираются", async () => {
   seedRoom("reinforcement", { planId: "P9", done: { entry_test: 1 } });
   store.set("roomHistory/" + R, { code: R, entry: true });
-  store.set(`rooms/${R}/players/u1`, { uid: "u1", name: "И" });
+  battleTeams({ u1: "a", u2: "b" });
   store.set(`rooms/${R}/players/u1/answers/0`, { answer: 1 });
   const args = { entryCode: R, plan: reinforcePlan(), lessonId: "P9", profile: globalThis.__SB.profile };
   const results = await Promise.all([lesson.startReinforcementRoom(args), lesson.startReinforcementRoom(args), lesson.startReinforcementRoom(args)]);

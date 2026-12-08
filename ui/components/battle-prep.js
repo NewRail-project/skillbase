@@ -77,7 +77,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     const winners = pick.needsDuel ? duelWinnersFor(duelsDoc, pick) : null;
     const resolved = pick.needsDuel ? resolveCaptainsAfterDuel(pick, winners || []) : pick;
     if (resolved.error) return onToast("Ничья за 2-е место: сначала проведите «Дуэль».", "error");
-    const res = buildRoster({ memberIds, captains: resolved.captains, rng: createSeededRng(seed || undefined), minPlayers: s.minPlayers });
+    const res = buildRoster({ memberIds, captains: resolved.captains, rng: createSeededRng(seed || undefined), minPlayers: s.minPlayers, noReserve: s.noReserve === true });
     if (res.error) return onToast(res.error, "error");
     // Позиции карточек снимаются до перерисовки (старый DOM ещё цел),
     // анимация запускается уже поверх готовых составов.
@@ -350,6 +350,10 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
             h("option", { value: "random", selected: form.questionOrder === "random" }, "Случайный"),
             h("option", { value: "set", selected: form.questionOrder === "set" }, "Заданный"))),
         num("teamworkThreshold", "Порог командной работы (0–1)", { min: 0.1, max: 1, step: 0.05 }),
+        h("label", { class: "bp-check" },
+          h("input", { type: "checkbox", checked: form.noReserve === true,
+            onchange: (e) => { form.noReserve = e.target.checked; notify(); } }),
+          " Не использовать запасных игроков"),
         num("weightLive", "Вес Live в итоге (0–1)", { min: 0, max: 1, step: 0.05, oninput: (e) => { form.weightBattle = Math.round((1 - form.weightLive) * 100) / 100; notify(); } }),
         h("label", { class: "field" }, "Seed (необязательно)",
           h("input", { type: "text", maxlength: 20, value: seed, oninput: (e) => { seed = e.target.value; } }))),

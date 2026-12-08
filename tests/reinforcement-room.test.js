@@ -147,3 +147,50 @@ test("старый план без questionFormat, teamQuestions и questionSec 
   assert.equal(norm.reinforcement.questionSec, 0);
   assert.deepEqual(norm.reinforcement.teamQuestions, { a: [], b: [] });
 });
+
+// ---------- оценки режима separate: каждый участник — по ключам СВОЕЙ команды ----------
+import { gradesForSegments } from "../core/separate-grades.js";
+
+// Ключи двух наборов: у команды A верный ответ — 1, у команды B — 0.
+const KEY_A = [{ type: "single", correct: [1] }];
+const KEY_B = [{ type: "single", correct: [0] }];
+const segs = [
+  { team: "a", keysByPos: KEY_A, players: [{ uid: "a1", name: "Иванов", answers: { "0": 1 } }, { uid: "a2", name: "Петров", answers: { "0": 0 } }] },
+  { team: "b", keysByPos: KEY_B, players: [{ uid: "b1", name: "Сидоров", answers: { "0": 0 } }] }
+];
+const byUid = (rows) => Object.fromEntries(rows.map((r) => [r.uid, r]));
+
+test("separate: участник команды B оценивается по ключу B, а не по общим ключам (не ноль)", () => {
+  const rows = byUid(gradesForSegments({ segments: segs, positions: [0], players: [] }));
+  assert.equal(rows.b1.correctCount, 1, "ответ 0 — верный для команды B");
+  assert.ok(rows.b1.grade > 0, "оценка не ноль");
+  assert.equal(rows.a1.correctCount, 1, "ответ 1 — верный для команды A");
+  assert.equal(rows.a2.correctCount, 0, "ответ 0 — неверный для команды A");
+});
+
+test("separate: тот же ответ даёт разный результат в зависимости от команды", () => {
+  // Ответ 0 и у a2 (команда A), и у b1 (команда B): верен только у b1.
+  const rows = byUid(gradesForSegments({ segments: segs, positions: [0], players: [] }));
+  assert.equal(rows.a2.correctCount, 0);
+  assert.equal(rows.b1.correctCount, 1);
+});
+
+test("separate: участник вне команд (резерв) не получает случайную оценку — статус «не в команде»", () => {
+  const players = [...segs.flatMap((s) => s.players), { uid: "r1", name: "Резервный" }];
+  const rows = byUid(gradesForSegments({ segments: segs, positions: [0], players }));
+  assert.ok(rows.r1, "строка есть в журнале");
+  assert.equal(rows.r1.grade, null, "оценки нет");
+  assert.notEqual(rows.r1.status, undefined);
+});
+
+test("separate: наблюдатель не оценивается", () => {
+  const players = [...segs.flatMap((s) => s.players), { uid: "o1", name: "Наблюдатель", observer: true }];
+  const rows = byUid(gradesForSegments({ segments: segs, positions: [0], players }));
+  assert.equal(rows.o1, undefined);
+});
+
+test("separate: сохранённый журнал — одна строка на участника, без дублей", () => {
+  const rows = gradesForSegments({ segments: segs, positions: [0], players: segs.flatMap((s) => s.players) });
+  const uids = rows.map((r) => r.uid);
+  assert.equal(new Set(uids).size, uids.length);
+});

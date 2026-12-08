@@ -150,3 +150,35 @@ export function fillEmptyTeams({ roster, teams } = {}) {
   }
   return { a, b };
 }
+
+// Состав закрепления из уже сформированных команд Battle.
+// players: [{ uid, name, observer, teamId }] — teamId пишет запуск Battle:
+// "a" | "b" | "reserve". Наблюдатели не играют и пропускаются.
+// Участник без корректного teamId НЕ получает команду автоматически — возвращаем
+// список проблемных участников, чтобы преподаватель исправил состав в Battle.
+// Резерв не попадает в A или B. Возвращает { teams, reserve } или { error, problems }.
+export function teamsFromBattleFields(players = []) {
+  const teams = { a: [], b: [] };
+  const reserve = [];
+  const problems = [];
+  const active = (players || []).filter((p) => p && !p.observer);
+  for (const p of active) {
+    if (p.teamId === "a" || p.teamId === "b") teams[p.teamId].push(p.uid);
+    else if (p.teamId === "reserve") reserve.push(p.uid);
+    else problems.push({ uid: p.uid, name: p.name || p.uid });
+  }
+  // Команд A и B нет совсем — Battle не проводился или состав не сохранён.
+  // Это главная причина, поэтому говорим о ней, а не о отдельном участнике.
+  if (!teams.a.length || !teams.b.length) {
+    return { error: "Сначала завершите распределение команд в Battle: команды A и B ещё не сформированы." };
+  }
+  if (problems.length) {
+    const names = problems.slice(0, 5).map((x) => x.name).join(", ");
+    const more = problems.length > 5 ? ` и ещё ${problems.length - 5}` : "";
+    return {
+      error: `У участников не задана команда в Battle: ${names}${more}. Проверьте состав в Battle и запустите закрепление снова.`,
+      problems
+    };
+  }
+  return { teams, reserve };
+}
