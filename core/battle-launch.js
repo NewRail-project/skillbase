@@ -38,10 +38,17 @@ export function validateQuestions(questions = []) {
   return errors;
 }
 
-export function validateRoster(roster) {
+// noReserve: режим «без резерва» при нечётном числе участников даёт команды
+// 5/4 — это штатный результат распределения, а не ошибка. Различие допустимо
+// только в этом режиме и не больше чем на одного игрока; с резервом команды
+// по-прежнему обязаны быть равными.
+export function validateRoster(roster, { noReserve = false } = {}) {
   const errors = [];
   if (!roster?.captains?.a || !roster?.captains?.b || roster.captains.a === roster.captains.b) return ["Нужны два разных капитана."];
-  if (roster.teams?.a?.length !== roster.teams?.b?.length) errors.push("Команды должны быть одинакового размера.");
+  const gap = Math.abs((roster.teams?.a?.length ?? 0) - (roster.teams?.b?.length ?? 0));
+  if (gap > (noReserve === true ? 1 : 0)) {
+    errors.push(noReserve === true ? "Команды могут различаться не больше чем на одного игрока." : "Команды должны быть одинакового размера.");
+  }
   if (!roster.teams.a.includes(roster.captains.a) || !roster.teams.b.includes(roster.captains.b)) errors.push("Капитан не состоит в своей команде.");
   const all = [...roster.teams.a, ...roster.teams.b, ...roster.reserve];
   if (new Set(all).size !== all.length) errors.push("Участник указан в составе дважды.");
@@ -52,7 +59,7 @@ export function validateRoster(roster) {
 // Возвращает { errors } либо { plan }.
 export function buildLaunchPlan({ roster, questions, extraQuestions = [], settings = {}, hostId, testId, orgId } = {}) {
   const { settings: s, errors: sErrors } = normalizeSettings(settings);
-  const errors = [...sErrors, ...validateRoster(roster), ...validateQuestions(questions)];
+  const errors = [...sErrors, ...validateRoster(roster, { noReserve: s.noReserve === true }), ...validateQuestions(questions)];
   // Решающие вопросы необязательны: пустой список — прежнее поведение.
   const extras = Array.isArray(extraQuestions) ? extraQuestions : [];
   if (extras.length) {

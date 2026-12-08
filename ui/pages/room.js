@@ -4401,9 +4401,11 @@ async function startBattleFromPrep(room, settings, roster) {
       hostId: State.user?.uid, testId: test.id, orgId: room.orgId
     });
     if (errors) return toast(errors[0], "error");
-    await launchBattle(code, plan);
+    const res = await launchBattle(code, plan);
     launched = true;
-    toast("Битва запущена.", "success");
+    // Битва уже была запущена (другое устройство или повторный клик): ничего
+    // не перезаписано, экран подготовки сменится по снапшоту mode=battle.
+    toast(res?.launched === false ? "Битва уже запущена." : "Битва запущена.", res?.launched === false ? "info" : "success");
   } catch (err) {
     toast(err?.message || "Не удалось запустить битву.", "error");
   } finally {

@@ -111,9 +111,12 @@ test("создание комнат этапов только из сценар�
 
 test("отчёт собирается из исходной комнаты и её итоговой комнаты", () => {
   const page = read("ui/pages/lesson-report.js");
-  assert.match(page, /getRoomHistory\(code\)/);
-  assert.match(page, /run\.finalRoomCode \? getRoomHistory\(run\.finalRoomCode\)/);
-  assert.match(read("core/lesson-store.js"), /run\.finalRoomCode \? getRoomHistory\(run\.finalRoomCode\)/, "автосохранение берёт те же источники");
+  const store = read("core/lesson-store.js");
+  // Страница и автосохранение берут источники из ОДНОГО загрузчика — разойтись они не могут.
+  assert.match(page, /loadLessonReportSources\(code, run\)/);
+  assert.match(store, /loadLessonReportSources\(roomCode, run\)/, "автосохранение берёт те же источники");
+  assert.match(store, /soft\("входной тест", \(\) => getRoomHistory\(roomCode\)/);
+  assert.match(store, /run\.finalRoomCode \? soft\("итоговый тест", \(\) => getRoomHistory\(run\.finalRoomCode\)/);
 });
 
 // ---------- итоговый отчёт ----------

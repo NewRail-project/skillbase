@@ -24,7 +24,7 @@
 
 import {
   db, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, serverTimestamp,
-  collection, query, where, orderBy, limit, writeBatch
+  collection, query, where, orderBy, limit, writeBatch, runTransaction
 } from "../shared/firebase.js";
 import { normalizeRoomCode } from "./rooms-logic.js";
 import { State } from "./auth.js";
@@ -506,25 +506,31 @@ export async function launchBattle(code, plan) {
     await updateDoc(roomRef, { mode: "battle", updatedAt: serverTimestamp() });
   }
 
-  const batch = writeBatch(db);
-  batch.set(battleRef(roomCode), {
-    ...plan.battle,
-    key: "battle",
-    orgId: room.orgId,
-    hostId: State.user.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  }, { merge: false });
-
-  for (const k of plan.keys) {
-    batch.set(doc(db, "rooms", roomCode, "battleKeys", k.id), { questionId: k.id, correct: [...k.correct] });
-  }
-
-  for (const [uid, fields] of Object.entries(plan.playerFields)) {
-    batch.update(playerRef(roomCode, uid), { ...fields, updatedAt: serverTimestamp() });
-  }
-
-  await batch.commit();
+  // Одна транзакция вместо батча: документ битвы читается внутри неё, и если
+  // он уже есть (повторный клик, второе устройство ведущего с устаревшим
+  // экраном подготовки, обрыв после успешного коммита), запуск НЕ перезаписывает
+  // идущую битву — иначе сбросились бы фаза, раунды и очки. Транзакция атомарна
+  // так же, как батч: битва, ключи и поля игроков пишутся вместе или никак.
+  const launched = await runTransaction(db, async (tx) => {
+    const existing = await tx.get(battleRef(roomCode));
+    if (existing.exists()) return false;
+    tx.set(battleRef(roomCode), {
+      ...plan.battle,
+      key: "battle",
+      orgId: room.orgId,
+      hostId: State.user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }, { merge: false });
+    for (const k of plan.keys) {
+      tx.set(doc(db, "rooms", roomCode, "battleKeys", k.id), { questionId: k.id, correct: [...k.correct] });
+    }
+    for (const [uid, fields] of Object.entries(plan.playerFields)) {
+      tx.update(playerRef(roomCode, uid), { ...fields, updatedAt: serverTimestamp() });
+    }
+    return true;
+  });
+  return { launched };
 }
 
 
