@@ -615,10 +615,13 @@ export async function revealBlitzQuestion({ code, team, position, key }) {
 
 // Результат закрепления для отчёта. Старые занятия хранили его прямо в комнате
 // (lesson.reinforcementResult) — они читаются как раньше. Нет данных — null.
-export async function loadReinforcementResult(code) {
+// strict: ошибка чтения не превращается в «результата нет» — пробрасывается.
+// Нужно сборке отчёта для НЕИЗМЕНЯЕМОЙ истории: отсутствие данных и сбой сети
+// там обязаны различаться (см. loadLessonReportSources).
+export async function loadReinforcementResult(code, { strict = false } = {}) {
   const entry = normalizeRoomCode(code);
   if (!entry) return null;
-  const room = await getRoom(entry).catch(() => null);
+  const room = strict ? await getRoom(entry) : await getRoom(entry).catch(() => null);
   const run = room?.lesson;
   if (!run?.reinforcementStarted) return null;
   if (run.reinforcementResult) return run.reinforcementResult;
@@ -627,6 +630,7 @@ export async function loadReinforcementResult(code) {
     return snap.exists() ? (snap.data().snapshot || null) : null;
   } catch (err) {
     console.warn("Результат закрепления не прочитан:", err?.code || err?.message || err);
+    if (strict) throw err;
     return null;
   }
 }
@@ -734,6 +738,37 @@ export async function saveLessonHistory({ code, report, finalCode = "" }) {
   return { saved: true };
 }
 
+// Источники отчёта занятия. Отсутствие данных (документа нет) — штатный null/{};
+// сбой чтения (сеть, права) — НЕ отсутствие: он попадает в failed. История
+// занятия неизменяема, поэтому отчёт, собранный при сбое чтения, навсегда
+// потерял бы Battle, таблицы, закрепление или оценки преподавателя.
+export async function loadLessonReportSources(roomCode, run) {
+  const failed = [];
+  // Таблицы практики лежат в battleKeys/battleRounds: правила пускают туда
+  // ведущего только в комнате с режимом battle. Если Battle не проводился
+  // (этап пропущен или выключен), отказ в чтении — норма, а не сбой.
+  const battleHappened = run?.done?.battle === true || run?.done?.practical === true;
+  const soft = async (label, fn, fallback, { required = true } = {}) => {
+    try { return await fn(); } catch (err) {
+      console.warn(`Отчёт занятия: «${label}» не прочитан:`, err?.code || err?.message || err);
+      if (required) failed.push(label);
+      return fallback;
+    }
+  };
+  const [entry, final, snapshot, confirmed, reinforcement, decisions] = await Promise.all([
+    soft("входной тест", () => getRoomHistory(roomCode), null),
+    run.finalRoomCode ? soft("итоговый тест", () => getRoomHistory(run.finalRoomCode), null) : Promise.resolve(null),
+    soft("практика", () => loadPracticalSnapshot(roomCode), {}, { required: battleHappened }),
+    soft("итог практики", () => loadConfirmedResult(roomCode), null, { required: battleHappened }),
+    // Закрепление: тот же источник, что у страницы отчёта.
+    run.reinforcementRoomCode && run.reinforcementRoomCode !== roomCode
+      ? soft("закрепление", () => getRoomHistory(run.reinforcementRoomCode), null)
+      : (run.reinforcementStarted ? soft("закрепление", () => loadReinforcementResult(roomCode, { strict: true }), null) : Promise.resolve(null)),
+    soft("решения преподавателя", () => readLessonDecisions(roomCode, { strict: true }), {})
+  ]);
+  return { entry, final, snapshot, confirmed, reinforcement, decisions, failed };
+}
+
 /**
  * Идемпотентное автосохранение отчёта занятия.
  */
@@ -750,19 +785,13 @@ export async function ensureLessonHistorySaved({ code }) {
   if (!run) return { saved: false, reason: "not-lesson" };
   if (run.stage !== "report") return { saved: false, reason: "not-finished" };
 
-  // Сборка отчёта из тех же источников, что страница отчёта:
+  // Сборка отчёта из тех же источников, что страница отчёта. Сбой чтения любого
+  // источника — отказ от автосохранения (не запись урезанной неизменяемой
+  // истории): отчёт остаётся доступным для ручного сохранения на странице отчёта.
   const plan = reportPlanOfRun(run);
-  const [entry, final, snapshot, confirmed, reinforcement] = await Promise.all([
-    getRoomHistory(roomCode).catch(() => null),
-    run.finalRoomCode ? getRoomHistory(run.finalRoomCode).catch(() => null) : Promise.resolve(null),
-    loadPracticalSnapshot(roomCode).catch(() => ({})),
-    loadConfirmedResult(roomCode).catch(() => null),
-    // Закрепление: тот же источник, что у страницы отчёта. Без него автосохранённая
-    // (неизменяемая) история теряла бы результаты закрепляющего теста.
-    run.reinforcementRoomCode && run.reinforcementRoomCode !== roomCode
-      ? getRoomHistory(run.reinforcementRoomCode).catch(() => null)
-      : (run.reinforcementStarted ? loadReinforcementResult(roomCode) : Promise.resolve(null))
-  ]);
+  const src = await loadLessonReportSources(roomCode, run);
+  if (src.failed.length) return { saved: false, reason: "load-failed", failed: src.failed };
+  const { entry, final, snapshot, confirmed, reinforcement, decisions } = src;
 
   if (!entry) return { saved: false, reason: "no-entry-history" };
 
@@ -771,7 +800,7 @@ export async function ensureLessonHistorySaved({ code }) {
     plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
     // Ручные решения преподавателя (итоговые оценки), сохранённые в комнате на странице
     // отчёта: автосохранение не должно записать в неизменяемую историю пустые решения.
-    entry, final, battle: entry.battle || null, practical, reinforcement, decisions: await readLessonDecisions(roomCode)
+    entry, final, battle: entry.battle || null, practical, reinforcement, decisions
   });
 
   return await saveLessonHistory({ code: roomCode, report, finalCode: run.finalRoomCode || "" });
@@ -797,12 +826,13 @@ export async function saveLessonDecisions(code, decisions) {
 }
 
 // Прочитанное повреждённое или недоступное — пустые решения, а не ошибка.
-export async function readLessonDecisions(code) {
+export async function readLessonDecisions(code, { strict = false } = {}) {
   try {
     const snap = await getDoc(doc(db, "testKeys", decisionsDocId(code)));
     return snap.exists() ? cleanDecisions(snap.data().decisions) : {};
   } catch (err) {
     console.warn("Решения преподавателя не прочитаны:", err?.code || err?.message || err);
+    if (strict) throw err;
     return {};
   }
 }

@@ -9,9 +9,8 @@
 import { h } from "../../shared/dom.js";
 import { State } from "../../core/auth.js";
 import { loadCss } from "../../shared/load-css.js";
-import { getRoom, getRoomHistory } from "../../core/rooms.js";
-import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, readLessonDecisions, loadReinforcementResult } from "../../core/lesson-store.js";
-import { loadPracticalSnapshot, loadConfirmedResult } from "../../core/practical-store.js";
+import { getRoom } from "../../core/rooms.js";
+import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, loadLessonReportSources } from "../../core/lesson-store.js";
 import { buildLessonReport, practicalForReport, cleanDecisions } from "../../core/lesson-report.js";
 import { reportPlanOfRun } from "../../core/lesson-plan.js";
 import { buildReportView } from "../components/lesson-report-view.js";
@@ -50,15 +49,15 @@ async function render(page, code) {
   // Отчёт строится по снимку настроек в самом ходе занятия, а не по плану,
   // который могли отредактировать после запуска.
   const plan = reportPlanOfRun(run);
-  const [entry, final, snapshot, confirmed, reinforcement] = await Promise.all([
-    getRoomHistory(code).catch(() => null),
-    run.finalRoomCode ? getRoomHistory(run.finalRoomCode).catch(() => null) : null,
-    loadPracticalSnapshot(code).catch(() => ({})),
-    loadConfirmedResult(code).catch(() => null),
-    run.reinforcementRoomCode && run.reinforcementRoomCode !== code
-      ? getRoomHistory(run.reinforcementRoomCode).catch(() => null)
-      : (run.reinforcementStarted ? loadReinforcementResult(code) : Promise.resolve(null))
-  ]);
+  // Сбой чтения источника — не «данных нет»: сохранение в неизменяемую
+  // историю при сбое запрещено (см. loadLessonReportSources).
+  const { entry, final, snapshot, confirmed, reinforcement, decisions: savedDecisions, failed } = await loadLessonReportSources(code, run);
+  if (failed.length && !entry) {
+    page.replaceChildren(h("div", { class: "page-head" }, h("h1", {}, "Отчёт занятия"), back()),
+      h("div", { class: "panel" }, h("p", { class: "form-error", role: "alert" },
+        `Не удалось загрузить данные (${failed.join(", ")}). Проверьте соединение и обновите страницу.`)));
+    return;
+  }
   if (!entry) {
     page.replaceChildren(h("div", { class: "page-head" }, h("h1", {}, "Отчёт занятия"), back()),
       h("div", { class: "panel" }, h("p", { class: "form-hint", role: "status" },
@@ -67,7 +66,7 @@ async function render(page, code) {
   }
   const practical = practicalForReport({ snapshot, confirmed });
   // Решения, внесённые раньше (страницу закрывали или перезагружали), возвращаются.
-  const decisions = { ...(await readLessonDecisions(code)) };
+  const decisions = { ...savedDecisions };
   let decisionsTimer = null;
   const persistDecisions = () => {
     clearTimeout(decisionsTimer);
@@ -91,8 +90,12 @@ async function render(page, code) {
   const alertBox = h("p", { class: "error-msg", role: "alert" }, "");
   let saving = false;
   const saveBtn = h("button", { type: "button", class: "btn primary" }, "Сохранить занятие в историю");
+  if (failed.length) {
+    saveBtn.disabled = true;
+    alertBox.textContent = `Не удалось загрузить: ${failed.join(", ")}. Сохранение в историю отключено, чтобы в неизменяемый отчёт не попали неполные данные. Проверьте соединение и обновите страницу.`;
+  }
   saveBtn.addEventListener("click", async () => {
-    if (saving) return; // повторное нажатие
+    if (saving || failed.length) return; // повторное нажатие
     const complete = run.stage === "report";
     const message = complete
       ? "Сохранить занятие в историю? После сохранения отчёт и оценки изменить нельзя."
