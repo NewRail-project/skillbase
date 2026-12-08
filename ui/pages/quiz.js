@@ -209,6 +209,10 @@ export default async function QuizPage() {
   const settings = effectiveSettings(test);
   const staff = isStaff();
   const profile = State.profile || {};
+  // Администратор проходит опубликованный тест как ученик (своя попытка,
+  // сохранение, отправка, история), оставаясь сотрудником для остального.
+  // Для черновиков и для teacher поведение прежнее.
+  const learner = !staff || (profile.role === "admin" && test.status === "published");
 
   if (!staff && test.status !== "published") {
     page.append(errorPanel(lt("quiz.unavailable"), lt("quiz.notPublished"), back));
@@ -244,7 +248,7 @@ export default async function QuizPage() {
         ? tr("quiz.asgClosedOrOther")
         : errorText(err, "Не удалось прочитать задание.");
     }
-  } else if (!staff && profile?.groupId && profile?.orgId) {
+  } else if (learner && profile?.groupId && profile?.orgId) {
     try {
       const activeList = await getStudentAssignments(profile.groupId, profile.orgId);
       const matched = activeList.filter(item => item.testId === test.id);
@@ -266,7 +270,7 @@ export default async function QuizPage() {
     assignmentError = "Ссылка на задание не соответствует тесту.";
   }
 
-  if (!staff && assignment) {
+  if (learner && assignment) {
     if (assignment.status !== "active") {
       assignmentError = "Задание закрыто.";
     } else if (assignment.orgId && profile.orgId && assignment.orgId !== profile.orgId) {
@@ -301,7 +305,7 @@ export default async function QuizPage() {
   // на тот же материал, что и правила Firestore (attemptMaterialId):
   // привязанный test.materialId, иначе книга самого теста.
   const gateMaterialId = materialForTest(test);
-  if (!staff && (assignment?.kind === "training" || test.requireMaterial === true)) {
+  if (learner && (assignment?.kind === "training" || test.requireMaterial === true)) {
     try {
       needMaterialRead = !(await materialCompleted(State.user.uid, gateMaterialId));
     } catch (_) {
@@ -317,7 +321,7 @@ export default async function QuizPage() {
     canReadMaterial = await hasMaterial(gateMaterialId);
   }
 
-  if (!staff) {
+  if (learner) {
     try {
       attempts = await listMyAttemptsForTest(State.user.uid, test.id);
     } catch (err) {
@@ -336,7 +340,7 @@ export default async function QuizPage() {
 
   // Если ученик закрыл вкладку, а время истекло — отправляем сохранённые
   // ответы. Это не оценка: проверку всё равно делает преподаватель.
-  if (!staff) {
+  if (learner) {
     const active = activeAttempt();
     if (active) {
       const deadlineMs = calcAttemptDeadlineMs({
@@ -403,17 +407,17 @@ export default async function QuizPage() {
     return page;
   }
 
-  if (staff) {
-    renderStaffIntro();
-  } else {
+  if (learner) {
     renderStudentIntro();
+  } else {
+    renderStaffIntro();
   }
 
   // Только что начатая гостевая попытка (флаг ставит страница ввода ФИО)
   // открывается сразу, без интро-экрана: пользователь уже нажал
   // «Начать тест». Флаг снимается, повторное открытие ссылки уже идёт
   // по обычной схеме («Продолжить попытку» / история).
-  if (!staff) {
+  if (learner) {
     let pendingResume = null;
     try {
       pendingResume = sessionStorage.getItem(AUTO_RESUME_KEY);
@@ -729,6 +733,18 @@ export default async function QuizPage() {
       }
     }
 
+    // Администратор в потоке ученика сохраняет сотруднические действия.
+    if (staff) {
+      content.append(h("section", { class: "panel" },
+        h("div", { class: "section-title" }, h("h2", {}, lt("quiz.staffActions"))),
+        h("div", { class: "btn-row" },
+          h("a", { class: "btn secondary", href: `#create-test/${encodeURIComponent(test.id)}` }, "Открыть редактор"),
+          h("a", { class: "btn secondary", href: `#trial/${encodeURIComponent(test.id)}` }, lt("quiz.tryAsLearner")),
+          h("a", { class: "btn secondary", href: "#results" }, "Результаты")),
+        h("div", { class: "btn-row" },
+          h("a", { class: "btn secondary", href: `#launch/${encodeURIComponent(test.id)}` }, "Запустить"))));
+    }
+
     content.append(actions);
   }
 
@@ -837,7 +853,7 @@ export default async function QuizPage() {
 
     // Перемешивание: ученику и преподавателю в пробном режиме — одинаково,
     // по настройкам теста. Ответы хранятся по исходным индексам.
-    const order = buildAttemptOrder(questions, settings, attempt.id, !staff || trial);
+    const order = buildAttemptOrder(questions, settings, attempt.id, learner || trial);
 
     const limitMs = calcAttemptDeadlineMs({
       startedMs: toDate(attempt.startedAt)?.getTime() || Date.now(),
@@ -847,7 +863,7 @@ export default async function QuizPage() {
     });
     current.deadlineMs = limitMs;
 
-    if (!staff && !trial) writeLocal(attempt.id, current.answers);
+    if (learner && !trial) writeLocal(attempt.id, current.answers);
 
     content.textContent = "";
     const saveState = h("div", { class: "form-hint", role: "status", "aria-live": "polite" },
@@ -1106,7 +1122,7 @@ export default async function QuizPage() {
         h("h2", { style: "margin-top:var(--space-2)" }, question.text || "Вопрос без текста"),
         // Пояснение вопроса видит только редактор; в пробном режиме —
         // паритет с учеником.
-        question.explanation && staff && !trial
+        question.explanation && !learner && !trial
           ? h("p", { class: "muted" }, question.explanation)
           : null
       );

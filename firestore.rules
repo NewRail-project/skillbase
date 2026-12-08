@@ -293,7 +293,7 @@ service cloud.firestore {
       allow create, update: if
         (
           hasProfile()
-          && role() == "student"
+          && role() in ["student", "admin"]
           && request.auth.uid == ownerId
           && request.resource.data.keys().hasOnly(
             ["uid", "attemptId", "testId", "deadlineAt", "startedAt"]
@@ -502,7 +502,7 @@ service cloud.firestore {
         );
 
       allow create, update: if hasProfile()
-        && role() == "student"
+        && role() in ["student", "admin"]
         && progressId == request.auth.uid + "_" + request.resource.data.testId
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.testId is string
@@ -617,7 +617,7 @@ service cloud.firestore {
       allow create: if
         (
           hasProfile()
-          && role() == "student"
+          && role() in ["student", "admin"]
           && request.resource.data.userId == request.auth.uid
           && request.resource.data.orgId == myOrg()
           && request.resource.data.status == "in_progress"

@@ -5634,6 +5634,381 @@ function testCases() {
                     result: { value: false }
                 }
             ]
+        },
+        // ---------- Администратор проходит тесты как ученик ----------
+        {
+            name: "Администратор создаёт собственную попытку опубликованного теста",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "create",
+                resource: {
+                    data: {
+                        userId: "admin1",
+                        userName: "Test User",
+                        groupId: "default-group",
+                        userEmail: "admin1@example.com",
+                        orgId: ORG,
+                        testId: "t1",
+                        testTitle: "Тест",
+                        assignmentId: "",
+                        answers: {},
+                        status: "in_progress",
+                        attemptNo: 1,
+                        deadlineAt: null,
+                        testVersion: 1,
+                        createdAt: ISO,
+                        updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не создаёт попытку от имени другого пользователя",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "create",
+                resource: {
+                    data: {
+                        userId: "student1",
+                        userName: "Test User",
+                        groupId: "default-group",
+                        userEmail: "admin1@example.com",
+                        orgId: ORG,
+                        testId: "t1",
+                        testTitle: "Тест",
+                        assignmentId: "",
+                        answers: {},
+                        status: "in_progress",
+                        attemptNo: 1,
+                        deadlineAt: null,
+                        testVersion: 1,
+                        createdAt: ISO,
+                        updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не записывает оценку при создании",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/a-score`,
+                method: "create",
+                resource: {
+                    data: {
+                        ...attemptDoc({ assignmentId: "" }),
+                        score: 10,
+                        percent: 100
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не проходит черновик",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "create",
+                resource: {
+                    data: attemptDoc({ userId: "admin1", assignmentId: "" })
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "draft", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не проходит тест другой организации",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "create",
+                resource: {
+                    data: attemptDoc({ userId: "admin1", assignmentId: "" })
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: "other-org" } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор сохраняет ответы своей попытки",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "update",
+                requestResource: true
+            },
+            existingDoc: attemptDoc({ userId: "admin1", assignmentId: "", status: "in_progress" }),
+            newDoc: attemptDoc({
+                userId: "admin1",
+                assignmentId: "", status: "in_progress",
+                answers: { "0": "A" }, updatedAt: ISO
+            }),
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не пишет оценку в существующую попытку",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/attempts/att-admin`,
+                method: "update",
+                requestResource: true
+            },
+            existingDoc: attemptDoc({ userId: "admin1", assignmentId: "", status: "in_progress" }),
+            newDoc: attemptDoc({
+                userId: "admin1",
+                assignmentId: "", status: "in_progress",
+                answers: { "0": "A" }, score: 10, percent: 100, updatedAt: ISO
+            }),
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор создаёт свой activeAttempts",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/activeAttempts/admin1`,
+                method: "create",
+                resource: {
+                    data: { uid: "admin1", attemptId: "att-admin", testId: "t1", deadlineAt: null, startedAt: ISO }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                },
+                {
+                    function: "existsAfter",
+                    args: [{ exactValue: `${DB}/attempts/att-admin` }],
+                    result: { value: true }
+                },
+                {
+                    function: "getAfter",
+                    args: [{ exactValue: `${DB}/attempts/att-admin` }],
+                    result: {
+                        value: { data: { userId: "admin1", status: "in_progress" } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор удаляет свой activeAttempts после отправки",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/activeAttempts/admin1`,
+                method: "delete"
+            },
+            resource: {
+                data: { uid: "admin1", attemptId: "att-admin2", testId: "t1", deadlineAt: null }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "getAfter",
+                    args: [{ exactValue: `${DB}/attempts/att-admin2` }],
+                    result: {
+                        value: { data: { status: "submitted" } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор не ставит маркер на чужой ownerId",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/activeAttempts/student1`,
+                method: "create",
+                resource: {
+                    data: { uid: "student1", attemptId: "att-admin", testId: "t1", deadlineAt: null }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
+        },
+        {
+            name: "Администратор пишет свой прогресс чтения",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/materialProgress/admin1_t1`,
+                method: "create",
+                resource: {
+                    data: { uid: "admin1", testId: "t1", lastPage: 2, completed: true, updatedAt: ISO }
+                }
+            },
+            functionMocks: profileMocks("admin1", "admin")
+        },
+        {
+            name: "Администратор не пишет чужой прогресс чтения",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/materialProgress/student1_t1`,
+                method: "create",
+                resource: {
+                    data: { uid: "student1", testId: "t1", lastPage: 2, completed: true, updatedAt: ISO }
+                }
+            },
+            functionMocks: profileMocks("admin1", "admin")
+        },
+        {
+            name: "Преподаватель не создаёт попытку",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "teacher1" },
+                path: `${DB}/attempts/att-teacher`,
+                method: "create",
+                resource: {
+                    data: attemptDoc({ userId: "teacher1", assignmentId: "" })
+                }
+            },
+            functionMocks: [
+                ...profileMocks("teacher1", "teacher"),
+                {
+                    function: "exists",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: { value: true }
+                },
+                {
+                    function: "get",
+                    args: [{ exactValue: `${DB}/tests/t1` }],
+                    result: {
+                        value: { data: { status: "published", orgId: ORG } }
+                    }
+                }
+            ]
         }
         ,
         ...subjectCases(),

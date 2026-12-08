@@ -69,6 +69,9 @@ function testCard(test, staff) {
   }, test.status === "published" ? "Опубликован" : "Черновик");
 
   if (staff) {
+    // Кнопка «Начать» показывается админам для опубликованных тестов
+    const isAdminPublished = State.profile?.role === "admin" && test.status === "published";
+
     const onDelete = async () => {
       const can = canDeleteTest(test, { uid: State.user.uid, role: State.profile.role, orgId: State.profile.orgId });
       if (!can.allowed) {
@@ -132,10 +135,13 @@ function testCard(test, staff) {
 
     foot.append(
       status,
+      ...(isAdminPublished
+        ? [h("a", { class: "btn primary", href: `#quiz/${encodeURIComponent(test.id)}` }, "Начать")]
+        : []),
       h("a", { class: "btn secondary", href: `#create-test/${encodeURIComponent(test.id)}` }, "Редактировать"),
-      test.status === "published"
-        ? h("a", { class: "btn primary", href: `#launch/${encodeURIComponent(test.id)}` }, "Запустить")
-        : null,
+      ...(test.status === "published"
+        ? [h("a", { class: "btn primary", href: `#launch/${encodeURIComponent(test.id)}` }, "Запустить")]
+        : []),
       h("a", { class: "btn secondary", href: `#quiz/${encodeURIComponent(test.id)}` }, "Открыть"),
       h("button", { type: "button", class: "btn secondary danger-text", onclick: onDelete, title: lt("tests.deleteTitle") }, "Удалить")
     );
