@@ -81,6 +81,7 @@ import { createTopBoard } from "../components/top-board.js";
 import { createBattleTimer } from "../components/battle-timer.js";
 import { topTimerState } from "../../core/top-timer.js";
 import { loadBattleSet } from "../../core/battle-set-store.js";
+import { sanitizeDistribution } from "../../core/battle-logic.js";
 import { shouldReloadTest, reloadOutcome, reinforcementActive, showsBattle } from "../../core/test-reload.js";
 import {
   duelBankForPlace, extraQuestionsForBattle, mainQuestionsForLaunch, isPreparedQid, countMain, countForPlace, PLACES
@@ -3974,7 +3975,8 @@ function saveBattleSettings(settings) {
     battleTestId: String(settings.battleTestId ?? ""),
     questionCount: Number(settings.questionCount) || 0,
     questionSeconds: Number(settings.questionSeconds) || 0,
-    noReserve: settings.noReserve === true
+    noReserve: settings.noReserve === true,
+    distribution: sanitizeDistribution(settings.distribution)
   };
   if (!value.battleTestId) delete value.battleTestId;
   updateDoc(doc(db, "rooms", code), {
@@ -4016,6 +4018,8 @@ function battlePrepPanel(room) {
       questionCount: saved.questionCount ?? local.battleSet?.main?.count ?? undefined,
       questionSeconds: saved.questionSeconds ?? local.battleSet?.main?.questionSeconds ?? undefined,
       noReserve: saved.noReserve === true,
+      // Старые комнаты без поля — случайное распределение, как раньше.
+      distribution: sanitizeDistribution(saved.distribution),
       ...(countMain(local.battleSet) ? { questionOrder: local.battleSet.main.order } : {})
     },
     hint: preparedBattleHint(),
@@ -4418,7 +4422,10 @@ function battlePlayers() {
       uid: p.uid,
       displayName: p.displayName || p.name || p.uid,
       // Аватар из профиля богаче аватара из players-документа (как в рейтинге).
-      avatar: local.profiles?.get?.(p.uid)?.avatar || p.avatar || null
+      avatar: local.profiles?.get?.(p.uid)?.avatar || p.avatar || null,
+      // Время первого входа в Live (мс): по нему участники нумеруются для
+      // распределения «по порядку участия» и «по номерам».
+      joinedMs: typeof p.joinedAt?.toMillis === "function" ? p.joinedAt.toMillis() : null
     }));
 }
 

@@ -6,6 +6,7 @@ import { h } from "../../shared/dom.js";
 import { avatarChip } from "./avatar.js";
 import {
   normalizeSettings, pickCaptains, resolveCaptainsAfterDuel, buildRoster,
+  DISTRIBUTION, DISTRIBUTION_LABEL, participationOrder, sanitizeDistribution,
   movePlayer, setCaptain, teamSizes, createSeededRng, DEFAULT_BATTLE_SETTINGS
 } from "../../core/battle-logic.js";
 import { duelWinnersFor } from "../../core/duel-logic.js";
@@ -39,6 +40,14 @@ const PEOPLE = ["участник", "участника", "участников"
 //              придумываются: панель не должна блокировать распределение,
 //              если дуэль уже проведена. Если группы нет или не разрешена —
 //              панель попросит провести дуэль.
+// Подсказка про распределение под капитанами (для текста панели).
+function distributionHint(value) {
+  const v = sanitizeDistribution(value);
+  if (v === DISTRIBUTION.ORDER) return "по порядку участия в Live (1 → А, 2 → Б, 3 → А…)";
+  if (v === DISTRIBUTION.PARITY) return "по номерам участия: нечётные → А, чётные → Б";
+  return "случайно";
+}
+
 export function buildBattlePrep({ players = [], ranking = [], settings = {}, onStart, onToast = () => {}, duelsDoc = null, loadBanks = null, currentTestId = "", onSaveSettings = null, hint = "" } = {}) {
   const root = h("div", { class: "panel battle-prep" });
   const name = (uid) => players.find((p) => p.uid === uid)?.displayName || uid;
@@ -59,7 +68,8 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
       battleTestId: bankId,
       questionCount: form.questionCount,
       questionSeconds: form.questionSeconds,
-      noReserve: form.noReserve === true
+      noReserve: form.noReserve === true,
+      distribution: sanitizeDistribution(form.distribution)
     });
   }
 
@@ -78,7 +88,13 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     const winners = pick.needsDuel ? duelWinnersFor(duelsDoc, pick) : null;
     const resolved = pick.needsDuel ? resolveCaptainsAfterDuel(pick, winners || []) : pick;
     if (resolved.error) return onToast("Ничья за 2-е место: сначала проведите «Дуэль».", "error");
-    const res = buildRoster({ memberIds, captains: resolved.captains, rng: createSeededRng(seed || undefined), minPlayers: s.minPlayers, noReserve: s.noReserve === true });
+    // Номера участия — по времени входа в Live, а не по порядку списка и не по алфавиту.
+    const order = participationOrder(players.map((p) => ({ uid: p.uid, joinedMs: p.joinedMs ?? null })));
+    const res = buildRoster({
+      memberIds, captains: resolved.captains, rng: createSeededRng(seed || undefined),
+      minPlayers: s.minPlayers, noReserve: s.noReserve === true,
+      distribution: s.distribution, order
+    });
     if (res.error) return onToast(res.error, "error");
     // Позиции карточек снимаются до перерисовки (старый DOM ещё цел),
     // анимация запускается уже поверх готовых составов.
@@ -337,7 +353,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     const sizes = roster ? teamSizes(roster) : null;
     root.replaceChildren(
       h("h2", {}, "Подготовка Командной битвы"),
-      h("p", { class: "muted" }, `Участников: ${players.length}. Капитаны — 1-е и 2-е места Live; остальные распределяются случайно.`),
+      h("p", { class: "muted" }, `Участников: ${players.length}. Капитаны — 1-е и 2-е места Live; остальные — ${distributionHint(form.distribution)}.`),
       hint ? h("p", { class: "form-hint battle-prep-hint", role: "status" }, hint) : null,
       h("fieldset", { class: "field" },
         h("label", { class: "field" }, "Набор вопросов для битвы",
@@ -351,10 +367,13 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
             h("option", { value: "random", selected: form.questionOrder === "random" }, "Случайный"),
             h("option", { value: "set", selected: form.questionOrder === "set" }, "Заданный"))),
         num("teamworkThreshold", "Порог командной работы (0–1)", { min: 0.1, max: 1, step: 0.05 }),
+        h("label", { class: "field" }, "Распределение команд",
+          h("select", { "data-role": "distribution", onchange: (e) => { form.distribution = e.target.value; notify(); } },
+            ...Object.values(DISTRIBUTION).map((value) => h("option", { value, selected: sanitizeDistribution(form.distribution) === value }, DISTRIBUTION_LABEL[value])))),
         h("label", { class: "bp-check" },
           h("input", { type: "checkbox", checked: form.noReserve === true,
             onchange: (e) => { form.noReserve = e.target.checked; notify(); } }),
-          " Не использовать запасных игроков"),
+          " Без резерва: все участники играют (команды различаются не больше чем на одного)"),
         num("weightLive", "Вес Live в итоге (0–1)", { min: 0, max: 1, step: 0.05, oninput: (e) => { form.weightBattle = Math.round((1 - form.weightLive) * 100) / 100; notify(); } }),
         h("label", { class: "field" }, "Seed (необязательно)",
           h("input", { type: "text", maxlength: 20, value: seed, oninput: (e) => { seed = e.target.value; } }))),

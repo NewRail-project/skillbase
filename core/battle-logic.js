@@ -16,8 +16,26 @@ export const RESERVE = "reserve";
 export const QUESTION_TYPE_SINGLE = "single";
 export const QUESTION_TYPE_MULTIPLE = "multiple";
 
+// Алгоритмы распределения участников по командам (после капитанов).
+//   random — случайно (прежнее поведение);
+//   order  — по порядку участия: 1 → команда А, 2 → Б, 3 → А, 4 → Б…;
+//   parity — по номерам участия: нечётные → А, чётные → Б.
+// Номер — позиция в Live по времени первого входа (participationOrder), а не
+// алфавит и не случайность. Если нужная команда уже полна (капитан, другой
+// состав), участник идёт в другую; без резерва все места заполняются.
+export const DISTRIBUTION = Object.freeze({ RANDOM: "random", ORDER: "order", PARITY: "parity" });
+export const DISTRIBUTION_LABEL = Object.freeze({
+  random: "Случайное",
+  order: "По порядку участия (1 → А, 2 → Б, 3 → А…)",
+  parity: "По номерам: нечётные → А, чётные → Б"
+});
+const DISTRIBUTION_VALUES = Object.values(DISTRIBUTION);
+// Значение из сохранённых настроек: неизвестное или отсутствующее — случайное.
+export const sanitizeDistribution = (value) => (DISTRIBUTION_VALUES.includes(value) ? value : DISTRIBUTION.RANDOM);
+
 export const DEFAULT_BATTLE_SETTINGS = Object.freeze({
   minPlayers: 8,
+  distribution: DISTRIBUTION.RANDOM,
   // Не отправлять участников в резерв: при нечётном числе команды различаются
   // на одного игрока (9 → 5/4, 11 → 6/5). Выключено — прежнее поведение.
   noReserve: false,
@@ -67,6 +85,7 @@ export function normalizeSettings(input = {}) {
   if (!near(s.weightAccuracy + s.weightParticipation + s.weightTeamResult, 1)) errors.push("Веса точности, участия и результата команды должны давать 100%.");
   if (s.teamworkThreshold <= 0 || s.teamworkThreshold > 1) errors.push("Порог командной работы — от 0 до 100%.");
   if (s.minPlayers < 2) errors.push("Минимум участников — 2.");
+  if (!DISTRIBUTION_VALUES.includes(s.distribution)) errors.push("Неизвестный алгоритм распределения.");
   return { settings: s, errors };
 }
 
@@ -183,44 +202,104 @@ export function resolveCaptainsAfterDuel(pick, duelWinners = []) {
 // Капитаны фиксируются в A/B; остальные случайно делятся поровну.
 // При нечётном общем числе один лишний уходит в общий резерв.
 // Роль «наблюдатель» вызывающий код должен исключить заранее.
-export function buildRoster({ memberIds = [], captains, rng = Math.random, minPlayers = DEFAULT_BATTLE_SETTINGS.minPlayers, noReserve = false } = {}) {
+// Порядок участия: uid по возрастанию времени первого входа (joinedMs). Участники
+// без метки времени — в конце; при равном времени — по uid (детерминированно).
+// Вход: [{ uid, joinedMs }] (joinedMs — число миллисекунд или null).
+export function participationOrder(players = []) {
+  const rows = [];
+  const seen = new Set();
+  for (const p of players) {
+    if (!p || !p.uid || seen.has(p.uid)) continue;
+    seen.add(p.uid);
+    const ms = Number(p.joinedMs);
+    rows.push({ uid: String(p.uid), ms: p.joinedMs == null || !Number.isFinite(ms) ? null : ms });
+  }
+  rows.sort((x, y) => {
+    if (x.ms === null && y.ms === null) return x.uid < y.uid ? -1 : x.uid > y.uid ? 1 : 0;
+    if (x.ms === null) return 1;
+    if (y.ms === null) return -1;
+    if (x.ms !== y.ms) return x.ms - y.ms;
+    return x.uid < y.uid ? -1 : x.uid > y.uid ? 1 : 0;
+  });
+  return rows.map((r) => r.uid);
+}
+
+// buildRoster({ memberIds, captains, rng, minPlayers, noReserve, distribution, order })
+//   distribution — алгоритм (см. DISTRIBUTION); по умолчанию случайный.
+//   order        — порядок участия (participationOrder); обязателен для order/parity.
+//   Капитаны всегда занимают свои места и в распределении не меняются.
+export function buildRoster({ memberIds = [], captains, rng = Math.random, minPlayers = DEFAULT_BATTLE_SETTINGS.minPlayers, noReserve = false, distribution = DISTRIBUTION.RANDOM, order = null } = {}) {
   const all = [...new Set(memberIds)];
   if (all.length < minPlayers) return { error: `Для битвы нужно минимум ${minPlayers} участников.` };
   if (!captains?.a || !captains?.b || captains.a === captains.b) return { error: "Нужны два разных капитана." };
   if (!all.includes(captains.a) || !all.includes(captains.b)) return { error: "Капитан не входит в список участников." };
 
-  const rest = shuffle(all.filter((uid) => uid !== captains.a && uid !== captains.b), rng);
-  if (noReserve === true) {
-    // Все участники играют: при нечётном числе команда A на одного больше (9 → 5/4).
-    const perA = Math.ceil(all.length / 2);
-    return {
-      roster: {
-        captains: { a: captains.a, b: captains.b },
-        teams: { a: [captains.a, ...rest.slice(0, perA - 1)], b: [captains.b, ...rest.slice(perA - 1)] },
-        reserve: [],
-        substituted: [],
-        eliminated: [],
-        availableFrom: {},
-        availableTo: {}
-      }
-    };
-  }
-  const activeTotal = all.length - (all.length % 2); // чётное число игроков
-  const perTeam = activeTotal / 2;
-  const teamA = [captains.a, ...rest.slice(0, perTeam - 1)];
-  const teamB = [captains.b, ...rest.slice(perTeam - 1, 2 * (perTeam - 1))];
-  const reserve = rest.slice(2 * (perTeam - 1));
-  return {
+  const others = all.filter((uid) => uid !== captains.a && uid !== captains.b);
+  // Размеры команд (с капитаном): без резерва — А на одного больше при нечётном
+  // числе (9 → 5/4); с резервом — равные команды, при нечётном один запасной.
+  const n = all.length;
+  const sizeA = noReserve === true ? Math.ceil(n / 2) : (n - (n % 2)) / 2;
+  const sizeB = noReserve === true ? Math.floor(n / 2) : sizeA;
+  const capA = sizeA - 1; // мест под игроков, кроме капитана
+  const capB = sizeB - 1;
+
+  const result = (teamA, teamB, reserve) => ({
     roster: {
       captains: { a: captains.a, b: captains.b },
-      teams: { a: teamA, b: teamB },
+      teams: { a: [captains.a, ...teamA], b: [captains.b, ...teamB] },
       reserve,
       substituted: [], // uid запасных, уже выходивших на замену
       eliminated: [], // uid выбывших
       availableFrom: {}, // uid → индекс раунда, с которого игрок доступен (замены)
       availableTo: {} // uid → индекс раунда, с которого игрок выбыл
     }
-  };
+  });
+
+  if (distribution === DISTRIBUTION.RANDOM || distribution === undefined) {
+    // Прежний путь без изменений: тот же порядок вызовов rng, те же составы.
+    const rest = shuffle(others, rng);
+    return result(rest.slice(0, capA), rest.slice(capA, capA + capB), rest.slice(capA + capB));
+  }
+
+  if (distribution !== DISTRIBUTION.ORDER && distribution !== DISTRIBUTION.PARITY) {
+    return { error: "Неизвестный алгоритм распределения." };
+  }
+  if (!Array.isArray(order) || order.length === 0) {
+    return { error: "Нет данных о порядке участия в Live — распределение по номерам невозможно." };
+  }
+  // Номер участника — его место в порядке участия (1-based), из исходного списка
+  // Live, включая капитанов. Этот номер не зависит от того, кто стал капитаном.
+  const number = new Map(order.map((uid, i) => [uid, i + 1]));
+  if (all.some((uid) => !number.has(uid))) {
+    return { error: "В порядке участия нет всех участников." };
+  }
+  const byNumber = [...others].sort((x, y) => number.get(x) - number.get(y));
+  const cap = { a: capA, b: capB };
+  const team = { a: [], b: [] };
+  const left = [];
+  const other = (t) => (t === "a" ? "b" : "a");
+  const place = (t) => team[t].length < cap[t];
+
+  if (distribution === DISTRIBUTION.ORDER) {
+    // По очереди: 1 → А, 2 → Б, 3 → А… Полную команду пропускаем.
+    let turn = "a";
+    for (const uid of byNumber) {
+      let pick = place(turn) ? turn : other(turn);
+      if (place(pick)) { team[pick].push(uid); turn = other(pick); }
+      else left.push(uid);
+    }
+  } else {
+    // По номерам: нечётные → А, чётные → Б; если нужная команда полна — в другую.
+    for (const uid of byNumber) {
+      const preferred = number.get(uid) % 2 === 1 ? "a" : "b";
+      const pick = place(preferred) ? preferred : other(preferred);
+      if (place(pick)) team[pick].push(uid);
+      else left.push(uid);
+    }
+  }
+  // Без резерва мест хватает всем, поэтому left пуст. С резервом left — ровно
+  // один человек при нечётном n (запасной); уже в порядке участия.
+  return result(team.a, team.b, left.sort((x, y) => number.get(x) - number.get(y)));
 }
 
 export function teamOf(roster, uid) {
