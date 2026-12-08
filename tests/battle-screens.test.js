@@ -38,7 +38,7 @@ test("экран Battle: команды, капитаны, счёт, вопро�
   const s = buildBattleScreen({ test: TEST, nameOf: (u) => "Имя-" + u, now: () => NOW });
   s.update(battle());
   const t = all(s.el);
-  for (const part of ["Команда А", "Команда Б", "Имя-ca", "Имя-cb", "Столица Франции?", "Общий резерв", "Имя-r1", "Вопрос 1 из 2"]) {
+  for (const part of ["Команда 1", "Команда 2", "Имя-ca", "Имя-cb", "Столица Франции?", "Общий резерв", "Имя-r1", "Вопрос 1 из 2"]) {
     assert.ok(t.includes(part), `нет «${part}»`);
   }
   assert.equal(buttons(s.el).length, 0, "наблюдатель не получает кнопок управления");
@@ -248,8 +248,8 @@ test("участник: видит команду, капитана и счёт"
   v.update(battle());
   const t = all(v.el);
   assert.match(t, /Капитан: Имя-ca/);
-  assert.match(t, /Команда A/);
-  assert.match(t, /Команда A.*5/);
+  assert.match(t, /Команда 1/);
+  assert.match(t, /Команда 1.*5/);
   v.destroy();
 });
 

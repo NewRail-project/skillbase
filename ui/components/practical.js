@@ -63,7 +63,7 @@ const statusChip = (text, kind = "") => h("span", { class: `pr-chip ${kind}`.tri
 // ---------- Участник / капитан ----------
 
 // api: { saveDraft(cells), submit(cells) }; getMe() → { team, isCaptain }
-export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabel = "Отправить таблицу", submitConfirm = "После отправки таблицу нельзя изменить. Отправить?", pendingNote = "Таблица отправлена и зафиксирована. Ждём результат преподавателя.", confirmSubmit = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true), schedule = (fn, ms) => setTimeout(fn, ms), clear = (id) => clearTimeout(id), autosaveMs = 1500 }) {
+export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabel = "Отправить таблицу", submitConfirm = "После отправки таблицу нельзя изменить. Отправить?", pendingNote = "Таблица отправлена и зафиксирована. Ждём результат преподавателя.", confirmSubmit = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true), schedule = (fn, ms) => setTimeout(fn, ms), clear = (id) => clearTimeout(id), autosaveMs = 1500, teamName = null }) {
   let task = null;
   let sub = null;
   let draft = {};
@@ -73,6 +73,7 @@ export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabe
   let sig = null;
   let inputs = {};
   let answerEls = {};
+  const nameOf = (t) => { const v = typeof teamName === "function" ? teamName(t) : null; return v || TEAM_NAME[t]; };
   const status = h("p", { class: "pr-status", role: "status" }, "");
   const body = h("div", { class: "pr-body" });
   const el = h("section", { class: "practical practical-player", "aria-label": "Практическая диагностика" }, body, status);
@@ -107,7 +108,7 @@ export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabe
     const { team, isCaptain } = me();
     const confirmed = task?.status === TASK_STATUS.CONFIRMED;
     const permission = hostEntry
-      ? { ok: false, reason: "Таблицу заполняет ведущий на доске." }
+      ? { ok: false, reason: "Таблицу заполнит ведущий на доске." }
       : canEditSubmission({ taskStatus: task?.status, submission: sub, isCaptain: Boolean(isCaptain) });
     const submitted = sub?.status === SUBMISSION.SUBMITTED;
     const nextSig = JSON.stringify([team, Boolean(task), task?.status, task?.title, (task?.rows || []).length, submitted, permission.ok, isCaptain, confirmed]);
@@ -128,7 +129,7 @@ export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabe
       inputs = table.inputs;
       answerEls = table.answers;
       const head = h("header", { class: "pr-head" },
-        h("p", { class: "pr-kicker" }, `${TEAM_NAME[team] || ""} · ${confirmed ? "результат" : submitted ? "отправлено" : hostEntry ? "ввод на доске" : "заполняется"}`),
+        h("p", { class: "pr-kicker" }, `${nameOf(team) || ""} · ${confirmed ? "результат" : submitted ? "отправлено" : hostEntry ? "ввод на доске" : "заполняется"}`),
         h("h2", {}, task.title),
         task.description ? h("p", { class: "pr-desc" }, task.description) : null);
       // В режиме ведущего подсказка идёт над таблицей: на телефоне её видно сразу.
@@ -188,9 +189,10 @@ export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabe
 
 // ---------- Проектор / наблюдатель ----------
 
-export function buildPracticalScreen() {
+export function buildPracticalScreen({ teamName = null } = {}) {
   let tasks = {};
   let subs = {};
+  const nameOf = (t) => { const v = typeof teamName === "function" ? teamName(t) : null; return v || TEAM_NAME[t]; };
   const body = h("div", { class: "pr-screen-body" });
   const el = h("section", { class: "practical practical-screen", "aria-label": "Практическая диагностика" }, body);
 
@@ -205,7 +207,7 @@ export function buildPracticalScreen() {
         : s ? "Заполняет" : "Ожидает";
       const res = t?.result;
       return h("article", { class: "pr-team", "data-team": team },
-        h("h2", {}, TEAM_NAME[team]),
+        h("h2", {}, nameOf(team)),
         h("p", { class: "pr-team-task" }, t?.title || "Задание готовится"),
         h("p", { class: "pr-team-state" }, state),
         res ? h("p", { class: "pr-team-score" }, `${fmt(res.score)} из ${fmt(res.max)} · ${fmt(res.percent)}%`) : null);
@@ -215,7 +217,7 @@ export function buildPracticalScreen() {
       const w = tasks.a.result?.winner;
       parts.push(h("div", { class: "pr-announce", "data-winner": w === "a" || w === "b" ? w : "tie", role: "status" },
         h("p", { class: "pr-kicker" }, "Результат практики"),
-        h("h2", {}, w === "a" || w === "b" ? `Победила ${TEAM_NAME[w]}` : "Ничья")));
+        h("h2", {}, w === "a" || w === "b" ? `Победила ${nameOf(w)}` : "Ничья")));
     }
     body.replaceChildren(...parts);
   }
@@ -227,7 +229,7 @@ export function buildPracticalScreen() {
 
 // api: setup(), setStatus(team, status), loadKeys(team), loadReview(), saveReview(overrides),
 //      returnForRevision(team), confirm({evaluations, comparison, overrides})
-export function buildPracticalHost({ api, confirmAction = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true) }) {
+export function buildPracticalHost({ api, confirmAction = (msg) => (typeof window !== "undefined" ? window.confirm(msg) : true), teamName = null }) {
   let tasks = {};
   let subs = {};
   let keys = {};
@@ -244,6 +246,7 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
   let boardSig = null;
   let lastSig = null;
   let saveTimer = null;
+  const nameOf = (t) => { const v = typeof teamName === "function" ? teamName(t) : null; return v || TEAM_NAME[t]; };
   const hostMode = () => hostEntryAvailable && entry.mode === ENTRY_MODE.HOST;
   const view = () => (hostMode() ? entryToSubmissions(tasks, entry) : subs);
   const status = h("p", { class: "pr-status", role: "status" }, "");
@@ -288,7 +291,7 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
     const actions = [];
     if (submitted && !confirmed()) {
       const back = h("button", { type: "button", class: "btn secondary btn-sm", "data-action": `return-${team}` }, "Вернуть на доработку");
-      back.addEventListener("click", () => run("Возвращаем", async () => { if (confirmAction(`Вернуть таблицу ${TEAM_NAME[team]} на доработку?`)) await api.returnForRevision(team); }));
+      back.addEventListener("click", () => run("Возвращаем", async () => { if (confirmAction(`Вернуть таблицу ${nameOf(team)} на доработку?`)) await api.returnForRevision(team); }));
       actions.push(back);
     }
     // Прогресс и черновик: ведущий видит, как идёт заполнение, ещё до отправки.
@@ -302,7 +305,7 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
         renderTable(t, { values: s.cells || {} }).el)
       : null;
     return h("article", { class: "pr-team-card", "data-team": team },
-      h("h3", {}, TEAM_NAME[team]), h("p", { class: "pr-team-task" }, t?.title || "—"),
+      h("h3", {}, nameOf(team)), h("p", { class: "pr-team-task" }, t?.title || "—"),
       h("div", { class: "pr-chips" }, ...chips), progress, draftView, ...actions);
   }
 
@@ -324,13 +327,13 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
           mk("Авто", null, cell.source !== "teacher"), mk("Верно", true, cell.source === "teacher" && cell.ok === true), mk("Неверно", false, cell.source === "teacher" && cell.ok === false)));
       }
       return h("section", { class: "pr-review-team", "data-team": team },
-        h("h3", {}, `${TEAM_NAME[team]}: ${fmt(ev.score)} из ${fmt(ev.max)} (${fmt(ev.percent)}%)`),
+        h("h3", {}, `${nameOf(team)}: ${fmt(ev.score)} из ${fmt(ev.max)} (${fmt(ev.percent)}%)`),
         ev.pending ? h("p", { class: "pr-note" }, `Ждут вашей проверки: ${ev.pending}.`) : null, table.el);
     });
     const outcome = !comparison.ready ? h("p", { class: "pr-note" }, comparison.reason)
       : h("div", { class: "pr-announce", "data-winner": comparison.tie ? "tie" : comparison.winner, role: "status" },
         h("p", { class: "pr-kicker" }, "Предварительный результат"),
-        h("h2", {}, comparison.tie ? "Ничья" : `Побеждает ${TEAM_NAME[comparison.winner]}`),
+        h("h2", {}, comparison.tie ? "Ничья" : `Побеждает ${nameOf(comparison.winner)}`),
         h("p", {}, `${fmt(comparison.a.percent)}% : ${fmt(comparison.b.percent)}%`));
     const confirm = h("button", { type: "button", class: "btn primary", "data-action": "confirm", disabled: !comparison.ready }, "Подтвердить результат");
     confirm.addEventListener("click", () => run("Подтверждаем", async () => {
@@ -379,7 +382,7 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
       });
       paintProgress();
       return h("section", { class: "pr-side", "data-team": team },
-        h("h3", {}, TEAM_NAME[team]), h("p", { class: "pr-team-task" }, t?.title || "—"), table.el, progress);
+        h("h3", {}, nameOf(team)), h("p", { class: "pr-team-task" }, t?.title || "—"), table.el, progress);
     });
     const el = h("div", { class: "pr-sides pr-board", role: "group", "aria-label": "Таблицы команд: ввод ведущего" }, ...sections);
     el.addEventListener("focusout", () => persistEntry(true));
@@ -462,11 +465,11 @@ export function buildPracticalHost({ api, confirmAction = (msg) => (typeof windo
       const r = tasks.a.result;
       parts.push(h("div", { class: "pr-announce", "data-winner": r?.winner === "a" || r?.winner === "b" ? r.winner : "tie", role: "status" },
         h("p", { class: "pr-kicker" }, "Результат подтверждён"),
-        h("h2", {}, r?.winner === "a" || r?.winner === "b" ? `Победила ${TEAM_NAME[r.winner]}` : "Ничья"),
+        h("h2", {}, r?.winner === "a" || r?.winner === "b" ? `Победила ${nameOf(r.winner)}` : "Ничья"),
         h("p", {}, `${fmt(tasks.a.result?.percent)}% : ${fmt(tasks.b.result?.percent)}%`)));
       if (hostMode()) {
         parts.push(h("div", { class: "pr-sides pr-final" }, ...TEAMS.map(team => h("section", { class: "pr-side", "data-team": team },
-          h("h3", {}, `${TEAM_NAME[team]}: ${fmt(tasks[team]?.result?.score)} из ${fmt(tasks[team]?.result?.max)} (${fmt(tasks[team]?.result?.percent)}%)`),
+          h("h3", {}, `${nameOf(team)}: ${fmt(tasks[team]?.result?.score)} из ${fmt(tasks[team]?.result?.max)} (${fmt(tasks[team]?.result?.percent)}%)`),
           renderTable(tasks[team], { values: entry[team] || {}, verdicts: tasks[team]?.result?.cells || {} }).el))));
       }
     }

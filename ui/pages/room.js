@@ -81,7 +81,7 @@ import { createTopBoard } from "../components/top-board.js";
 import { createBattleTimer } from "../components/battle-timer.js";
 import { topTimerState } from "../../core/top-timer.js";
 import { loadBattleSet } from "../../core/battle-set-store.js";
-import { sanitizeDistribution } from "../../core/battle-logic.js";
+import { sanitizeDistribution, sanitizeTeamName, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
 import { shouldReloadTest, reloadOutcome, reinforcementActive, showsBattle } from "../../core/test-reload.js";
 import {
   duelBankForPlace, extraQuestionsForBattle, mainQuestionsForLaunch, isPreparedQid, countMain, countForPlace, PLACES
@@ -3976,7 +3976,9 @@ function saveBattleSettings(settings) {
     questionCount: Number(settings.questionCount) || 0,
     questionSeconds: Number(settings.questionSeconds) || 0,
     noReserve: settings.noReserve === true,
-    distribution: sanitizeDistribution(settings.distribution)
+    distribution: sanitizeDistribution(settings.distribution),
+    teamNameA: sanitizeTeamName(settings.teamNameA, DEFAULT_TEAM_NAMES.a),
+    teamNameB: sanitizeTeamName(settings.teamNameB, DEFAULT_TEAM_NAMES.b)
   };
   if (!value.battleTestId) delete value.battleTestId;
   updateDoc(doc(db, "rooms", code), {
@@ -4020,7 +4022,9 @@ function battlePrepPanel(room) {
       noReserve: saved.noReserve === true,
       // Старые комнаты без поля — случайное распределение, как раньше.
       distribution: sanitizeDistribution(saved.distribution),
-      ...(countMain(local.battleSet) ? { questionOrder: local.battleSet.main.order } : {})
+      ...(countMain(local.battleSet) ? { questionOrder: local.battleSet.main.order } : {}),
+      ...(typeof saved.teamNameA === "string" ? { teamNameA: saved.teamNameA } : {}),
+      ...(typeof saved.teamNameB === "string" ? { teamNameB: saved.teamNameB } : {})
     },
     hint: preparedBattleHint(),
     duelsDoc: local.duels,

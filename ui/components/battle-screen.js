@@ -14,6 +14,8 @@
 //     звук окончания ровно один раз на раунд;
 //   · составы — пересборка только при смене состава или имён/аватаров.
 import { h } from "../../shared/dom.js";
+import { createBattleQuestionScroll } from "./battle-scroll.js";
+import { teamNamesOf, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
 import { withSvg, avatarChip } from "./avatar.js";
 import { battleQuestionContent, findBattleQuestion } from "./battle-play.js";
 import { buildBattleSummary, formatScore } from "../../core/battle-summary.js";
@@ -25,7 +27,6 @@ import { createBattleTimer } from "./battle-timer.js";
 import { play } from "../../shared/sound.js";
 
 const TEAMS = ["a", "b"];
-const TEAM_NAME = { a: "Команда А", b: "Команда Б" };
 const LETTERS = ["А", "Б", "В", "Г", "Д", "Е", "Ж", "З"];
 
 // Эмблемы команд: разные силуэты (щит / шестиугольник), чтобы команды
@@ -46,6 +47,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
   let battle = null;
   let questionKey = null;
   let rosterSig = null;
+  let namesSig = null;
   let timer = null;
   // Таймер раунда — общая реализация для всех видов (ui/components/battle-timer.js).
   const roundTimer = createBattleTimer({ now, playSound });
@@ -82,14 +84,15 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
   const teamEls = {};
   for (const id of TEAMS) {
     const score = h("div", { class: "bs-score", "aria-live": "polite" }, "0");
-    const roster = h("ul", { class: "bs-roster", "aria-label": `Состав: ${TEAM_NAME[id]}` });
+    const roster = h("ul", { class: "bs-roster", "aria-label": `Состав: ${DEFAULT_TEAM_NAMES[id]}` });
     // Что сейчас делает команда: «Капитан выбирает способ», «Голосует: 2 из 5»…
     const state = h("p", { class: "bs-team-state", "aria-live": "polite" }, "");
     const emblem = withSvg(h("div", { class: "bs-emblem" }), EMBLEM[id]);
+    const name = h("h2", { class: "bs-team-name" }, DEFAULT_TEAM_NAMES[id]);
     teamEls[id] = {
-      score, roster, state,
-      panel: h("section", { class: "bs-team", "data-team": id, "aria-label": TEAM_NAME[id] },
-        emblem, h("h2", { class: "bs-team-name" }, TEAM_NAME[id]), state, roster)
+      score, roster, state, name,
+      panel: h("section", { class: "bs-team", "data-team": id, "aria-label": DEFAULT_TEAM_NAMES[id] },
+        emblem, name, state, roster)
     };
   }
 
@@ -101,23 +104,27 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
     capEls[id] = { av, nm, key: null, card: h("div", { class: "bs-captain", "data-team": id },
       av, h("span", { class: "bs-cap-text" }, h("span", { class: "bs-cap-label" }, `Капитан ${id === "a" ? "А" : "Б"}`), nm)) };
   }
+  const scoreLabelA = h("span", { class: "bs-scorebox-label" }, DEFAULT_TEAM_NAMES.a);
+  const scoreLabelB = h("span", { class: "bs-scorebox-label" }, DEFAULT_TEAM_NAMES.b);
   const scoreRow = h("div", { class: "bs-scoreboard" },
-    h("div", { class: "bs-scorebox", "data-team": "a" }, h("span", { class: "bs-scorebox-label" }, TEAM_NAME.a), teamEls.a.score),
+    h("div", { class: "bs-scorebox", "data-team": "a" }, scoreLabelA, teamEls.a.score),
     roundTimer.el,
-    h("div", { class: "bs-scorebox", "data-team": "b" }, h("span", { class: "bs-scorebox-label" }, TEAM_NAME.b), teamEls.b.score));
+    h("div", { class: "bs-scorebox", "data-team": "b" }, scoreLabelB, teamEls.b.score));
   const questionBox = h("div", { class: "bs-question" });
+  const scrollQuestion = createBattleQuestionScroll(() => questionBox);
 
   const statEls = {};
   for (const id of TEAMS) {
     const fill = h("span", { class: "bs-bar-fill" });
-    const bar = h("div", { class: "bs-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", "aria-label": `Голосование: ${TEAM_NAME[id]}` }, fill);
+    const bar = h("div", { class: "bs-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "0", "aria-label": `Голосование: ${DEFAULT_TEAM_NAMES[id]}` }, fill);
     const vote = h("div", { class: "bs-stat-vote" }, "");
     const mode = h("div", { class: "bs-stat-mode" }, "");
     const correct = h("div", { class: "bs-stat-correct" }, "");
     const result = h("div", { class: "bs-stat-result" }, "");
-    statEls[id] = { fill, bar, vote, mode, correct, result,
+    const head = h("b", {}, DEFAULT_TEAM_NAMES[id]);
+    statEls[id] = { fill, bar, vote, mode, correct, result, head,
       el: h("div", { class: "bs-stat", "data-team": id },
-        h("div", { class: "bs-stat-head" }, h("b", {}, TEAM_NAME[id]), mode), bar, vote, correct, result) };
+        h("div", { class: "bs-stat-head" }, head, mode), bar, vote, correct, result) };
   }
   const stats = h("div", { class: "bs-stats" }, statEls.a.el, statEls.b.el);
   const reserveList = h("ul", { class: "bs-reserve-list", "aria-label": "Общий резерв" });
@@ -148,6 +155,22 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
       avatarChip(m.avatar, m.name),
       h("span", { class: "bs-person-name", title: m.name }, m.name),
       extra.tag ? h("span", { class: "bs-person-tag" }, extra.tag) : null);
+  }
+
+  function applyTeamNames() {
+    const names = teamNamesOf(battle?.settings);
+    const sig = names.a + "\u0000" + names.b;
+    if (sig === namesSig) return;
+    namesSig = sig;
+    for (const id of TEAMS) {
+      teamEls[id].name.textContent = names[id];
+      teamEls[id].panel.setAttribute("aria-label", names[id]);
+      teamEls[id].roster.setAttribute("aria-label", `Состав: ${names[id]}`);
+      statEls[id].head.textContent = names[id];
+      statEls[id].bar.setAttribute("aria-label", `Голосование: ${names[id]}`);
+    }
+    scoreLabelA.textContent = names.a;
+    scoreLabelB.textContent = names.b;
   }
 
   function renderRosters() {
@@ -184,13 +207,14 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
   function renderQuestion() {
     const b = battle;
     const r = b.currentRound;
+    const names = teamNamesOf(b.settings);
     if (b.phase === "finished") {
       // Победитель — по существующим правилам (b.winner); равный счёт без
       // победителя показывается как «Ничья», а не «Победила команда null».
       const win = b.winner === "a" || b.winner === "b" ? b.winner : null;
       questionBox.replaceChildren(h("div", { class: "bs-result", "data-winner": win || "tie", role: "status" },
         h("p", { class: "bs-result-kicker" }, win ? "Победитель битвы" : "Результат битвы"),
-        h("h2", { class: "bs-result-title" }, win ? `Победила ${TEAM_NAME[win]}` : "Ничья"),
+        h("h2", { class: "bs-result-title" }, win ? `Победила ${names[win]}` : "Ничья"),
         h("p", { class: "bs-result-score" }, `Итоговый счёт: ${fmtNum(b.scores?.a)} : ${fmtNum(b.scores?.b)}`),
         h("div", { class: "bs-summary" }, battleSummaryView(buildBattleSummary({ battle: b, nameOf }), { open: true })),
         win ? null : h("p", { class: "bs-note" }, "Счёт равный: места делятся.")));
@@ -269,6 +293,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
       questionBox.replaceChildren(h("p", { class: "bs-note" }, "Ожидание начала битвы…"));
       return;
     }
+    applyTeamNames();
     el.setAttribute("data-phase", battle.phase || "wait");
     phaseEl.textContent = PHASE[battle.phase] || "";
     for (const id of TEAMS) animateNumber(teamEls[id].score, Number(battle.scores?.[id]) || 0, numState[id]);
@@ -291,6 +316,8 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
     if (key !== questionKey) { questionKey = key; renderQuestion(); }
     renderStats();
     tick();
+    const rNow = battle.currentRound;
+    scrollQuestion(rNow ? `${rNow.kind || "main"}:${rNow.index}:${rNow.questionId}` : "none");
   }
 
   render();

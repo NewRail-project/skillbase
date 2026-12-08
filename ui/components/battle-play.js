@@ -5,6 +5,8 @@
 // Игрок не видит: чужих голосов, распределения по вариантам, правильного
 // ответа до закрытия (в публичном документе их нет вовсе).
 import { h } from "../../shared/dom.js";
+import { createBattleQuestionScroll } from "./battle-scroll.js";
+import { teamNamesOf, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
 import { buildRope } from "./battle-rope.js";
 import { createScoreFxTracker, limitEffects, teamStatus } from "../../core/score-fx.js";
 import { createScoreFxPlayer, animateNumber } from "./battle-fx.js";
@@ -70,8 +72,10 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   // Что сейчас делает команда (активная — подсвечена).
   const stA = h("div", { class: "battle-team-state", "aria-live": "polite" }, "");
   const stB = h("div", { class: "battle-team-state", "aria-live": "polite" }, "");
-  const teamA = h("div", { class: "battle-team", "data-team": "a" }, h("div", {}, "Команда A"), scoreA, capA, stA);
-  const teamB = h("div", { class: "battle-team", "data-team": "b" }, h("div", {}, "Команда B"), scoreB, capB, stB);
+  const nameElA = h("div", {}, DEFAULT_TEAM_NAMES.a);
+  const nameElB = h("div", {}, DEFAULT_TEAM_NAMES.b);
+  const teamA = h("div", { class: "battle-team", "data-team": "a" }, nameElA, scoreA, capA, stA);
+  const teamB = h("div", { class: "battle-team", "data-team": "b" }, nameElB, scoreB, capB, stB);
   const numState = { a: {}, b: {} };
   const fxTracker = createScoreFxTracker();
   const fxLayer = h("div", { class: "bs-fx-layer", "aria-hidden": "true" });
@@ -79,6 +83,7 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   const body = h("div", { class: "battle-body" });
   const el = h("div", { class: "battle-view battle-play" }, h("div", { class: "battle-head" }, teamA, roundTimer.el, teamB), rope.el, body, fxLayer);
   const fxPlayer = createScoreFxPlayer({ layer: fxLayer, scoreOf: (t) => (t === "a" ? scoreA : scoreB), panelOf: (t) => (t === "a" ? teamA : teamB) });
+  const scrollQuestion = createBattleQuestionScroll(() => body.querySelector(".battle-question") || body.querySelector("h2"));
   const paintScores = (b) => {
     animateNumber(scoreA, Number(b.scores?.a) || 0, numState.a);
     animateNumber(scoreB, Number(b.scores?.b) || 0, numState.b);
@@ -230,13 +235,14 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     const sum = (battle.roundSummaries || []).find((s) => s.index === r.index && s.kind === (r.kind || "main"));
     const correct = r.correct || sum?.correct || [];
     const mine = who.teamId && sum?.teams?.[who.teamId];
+    const names = teamNamesOf(battle?.settings);
     return h("div", {},
       optionButtons(content, r, {
         multi: r.type === "multiple", locked: true,
         marks: (i) => (correct.includes(i) ? "correct" : (mine?.selected || []).includes(i) ? "wrong" : null)
       }),
       sum ? h("div", { class: "battle-result" },
-        h("p", {}, `A: +${sum.teams.a.points.total} · B: +${sum.teams.b.points.total}`),
+        h("p", {}, `${names.a}: +${sum.teams.a.points.total} · ${names.b}: +${sum.teams.b.points.total}`),
         mine ? h("p", {}, mine.status === "resolved" ? `Ответ вашей команды учтён (+${mine.points.total}).` : "Ответ команды не засчитан.") : null) : null,
       h("p", { class: "battle-status" }, "Ждём следующий вопрос…"));
   }
@@ -291,14 +297,15 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   function renderBody() {
     const who = info();
     const phase = battle.phase;
+    const names = teamNamesOf(battle?.settings);
     if (phase === "sudden_death" && who.role !== "out") return suddenBlock(who);
     if (phase === "finished") {
       // Исход и счёт — из тех же функций, что у экрана наблюдателя и проектора.
       const w = outcomeOf(battle).winnerId;
       const sc = scoreLine(battle);
       return h("div", { class: "battle-result" },
-        h("h2", {}, w ? `Победила команда ${w.toUpperCase()}` : "Ничья"),
-        h("p", {}, `Итоговый счёт: A ${sc.a} — B ${sc.b}`),
+        h("h2", {}, w ? `Победила ${names[w]}` : "Ничья"),
+        h("p", {}, `Итоговый счёт: ${names.a} ${sc.a} — ${names.b} ${sc.b}`),
         battleSummaryView(buildBattleSummary({ battle, nameOf }), { open: false }));
     }
     if (who.role === "out") return h("p", { class: "battle-status" }, "Вы выбыли из битвы. Следите за ходом игры.");
@@ -306,13 +313,13 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     if (!r) {
       return h("div", {},
         who.role === "reserve" ? reserveCard() : h("p", { class: "battle-status" }, "Битва скоро начнётся. Ждём первый вопрос."),
-        who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `Команда ${who.teamId.toUpperCase()}${who.role === "captain" ? " · капитан" : ""}`) : null);
+        who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · капитан" : ""}`) : null);
     }
     const meta = findBattleQuestion(battle, r.questionId);
     const content = battleQuestionContent(test, meta);
     const head = h("div", { class: "battle-question" },
       h("h2", {}, content.text),
-      who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `Команда ${who.teamId.toUpperCase()}${who.role === "captain" ? " · капитан" : ""}`) : null,
+      who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · капитан" : ""}`) : null,
       who.role === "reserve" ? h("span", { class: "battle-chip" }, "Резерв") : null);
     let main;
     if (r.status === "closed") main = resultBlock(r, content, who);
@@ -340,6 +347,9 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   function render() {
     if (!battle) { body.replaceChildren(h("p", { class: "battle-status" }, "Загрузка…")); return; }
     paintScores(battle);
+    const names = teamNamesOf(battle?.settings);
+    if (nameElA.textContent !== names.a) nameElA.textContent = names.a;
+    if (nameElB.textContent !== names.b) nameElB.textContent = names.b;
     capA.textContent = battle.captains?.a ? `Капитан: ${nameOf(battle.captains.a)}` : "";
     capB.textContent = battle.captains?.b ? `Капитан: ${nameOf(battle.captains.b)}` : "";
     const who = info();
@@ -349,6 +359,8 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     tick();
     countsEl = null;
     body.replaceChildren(renderBody());
+    const r = cr();
+    scrollQuestion(r ? `${r.kind || "main"}:${r.index}:${r.questionId}` : "none");
   }
 
   // Ключ «тела»: всё, что меняет разметку, кроме счётчика голосов и очков.
@@ -359,7 +371,7 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     return JSON.stringify([
       b?.phase, w, r ? [r.index, r.kind, r.status, r.questionId, r.modes, r.tiebreak, r.correct] : null,
       (b?.roundSummaries || []).length, b?.winner, b?.reserve, b?.substituted, b?.lastExtra,
-      b?.captains?.a, b?.captains?.b
+      b?.captains?.a, b?.captains?.b, b?.settings
     ]);
   }
   function patchLive(next) {
@@ -380,9 +392,10 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
       const prevKey = lastBodyKey;
       battle = next;
       const nowRole = info();
+      const names = teamNamesOf(next?.settings);
       // Запасного ввели в игру: интерфейс игрока включается сам.
       if (before === "reserve" && (nowRole.role === "player" || nowRole.role === "captain")) {
-        onToast(`Вы заменили выбывшего игрока и теперь играете за команду ${nowRole.teamId.toUpperCase()}.`, "success");
+        onToast(`Вы заменили выбывшего игрока и теперь играете за команду «${names[nowRole.teamId]}».`, "success");
       }
       // Эффекты начисления — только по НОВЫМ раундам (первый снимок не играется).
       fxPlayer.play(limitEffects(fxTracker.consume(next), 4));

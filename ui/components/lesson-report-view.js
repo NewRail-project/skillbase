@@ -5,6 +5,7 @@
 import { h } from "../../shared/dom.js";
 import { renderTable } from "./practical.js";
 import { STAGE_LABEL } from "../../core/lesson-plan.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 
 const fmt = (n, suffix = "") => (n === null || n === undefined || Number.isNaN(n) ? "—" : `${Math.round(Number(n) * 10) / 10}${suffix}`);
 // Ячейка теста: процент, верно/всего и число ошибок. У сохранённых старых
@@ -12,23 +13,23 @@ const fmt = (n, suffix = "") => (n === null || n === undefined || Number.isNaN(n
 const testCell = (t) => t?.available
   ? `${fmt(t.percent, "%")} (${t.correct}/${t.total}, ошибок ${Math.max(0, (t.answered ?? t.total) - t.correct)})`
   : "нет данных";
-const TEAM = { a: "Команда А", b: "Команда Б" };
 const STAGE_STATE = { done: "пройден", missed: "пропустил", not_held: "не проводился", off: "не запланирован" };
 
 function card(title, value, sub) {
   return h("div", { class: "lr-card" }, h("p", { class: "lr-card-title" }, title), h("p", { class: "lr-card-value" }, value), sub ? h("p", { class: "lr-card-sub" }, sub) : null);
 }
 
-function winnerText(s) {
+function winnerText(s, names) {
   if (!s?.available) return "не проводилась";
   if (s.tie) return "Ничья";
-  return s.winner ? `Победила ${TEAM[s.winner]}` : "—";
+  return s.winner ? `Победила ${names[s.winner]}` : "—";
 }
 
-export function buildReportView(report, { editable = false, decisions = {}, onDecision = () => {} } = {}) {
+export function buildReportView(report, { editable = false, decisions = {}, onDecision = () => {}, teamNames = null } = {}) {
   const L = report.lesson || {};
   const S = report.summary || {};
   const date = L.dateMs ? new Date(L.dateMs).toLocaleDateString("ru-RU") : "—";
+  const names = teamNamesOf(teamNames || report.teamNames);
 
   const head = h("header", { class: "lr-head" },
     h("p", { class: "lr-kicker" }, "Итоговый отчёт занятия"),
@@ -44,8 +45,8 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
     card("Закрепление", S.reinforcement?.available ? fmt(S.reinforcement.averagePercent, "%") : "—", S.reinforcement?.available ? `средний результат, участников: ${S.reinforcement.participants}` : "нет данных"),
     card("Итоговый тест", S.final?.available ? fmt(S.final.averagePercent, "%") : "—", S.final?.available ? `средний результат, участников: ${S.final.participants}` : "нет данных"),
     card("Динамика", S.dynamics?.available ? `${S.dynamics.averageDelta > 0 ? "+" : ""}${fmt(S.dynamics.averageDelta)} п.п.` : "—", S.dynamics?.available ? `выросли: ${S.dynamics.improved}, снизились: ${S.dynamics.declined}` : "нужны оба теста"),
-    card("Battle", winnerText(S.battle), S.battle?.available ? `счёт ${fmt(S.battle.scores?.a)} : ${fmt(S.battle.scores?.b)}` : ""),
-    card("Практика", winnerText(S.practical), S.practical?.available ? `А ${fmt(S.practical.a?.percent, "%")} · Б ${fmt(S.practical.b?.percent, "%")}` : ""));
+    card("Battle", winnerText(S.battle, names), S.battle?.available ? `счёт ${fmt(S.battle.scores?.a)} : ${fmt(S.battle.scores?.b)}` : ""),
+    card("Практика", winnerText(S.practical, names), S.practical?.available ? `${names.a} ${fmt(S.practical.a?.percent, "%")} · ${names.b} ${fmt(S.practical.b?.percent, "%")}` : ""));
 
   const parts = [head, stages, cards];
 
@@ -61,7 +62,7 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
           expected: Object.fromEntries(Object.entries(t.cells).filter(([, c]) => c.expected).map(([id, c]) => [id, c.expected]))
         });
         return h("article", { class: "lr-practical" },
-          h("h3", {}, `${TEAM[team]}: ${t.title || "задание"} — ${fmt(t.score)} из ${fmt(t.max)} (${fmt(t.percent, "%")})`),
+          h("h3", {}, `${names[team]}: ${t.title || "задание"} — ${fmt(t.score)} из ${fmt(t.max)} (${fmt(t.percent, "%")})`),
           t.description ? h("p", { class: "muted" }, t.description) : null, table.el);
       })));
   }
@@ -97,7 +98,7 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
       h("td", {}, testCell(p.reinforcement)),
       h("td", {}, testCell(p.final)),
       h("td", {}, p.dynamics?.available ? `${p.dynamics.delta > 0 ? "+" : ""}${fmt(p.dynamics.delta)} п.п. — ${p.dynamics.label}` : p.dynamics?.label || "—"),
-      h("td", {}, p.battle?.available ? `${TEAM[p.battle.teamId] || "—"} · оценка ${fmt(p.battle.grade)}${p.battle.isCaptain ? " · капитан" : ""}` : (p.battle?.reason || "—")),
+      h("td", {}, p.battle?.available ? `${names[p.battle.teamId] || "—"} · оценка ${fmt(p.battle.grade)}${p.battle.isCaptain ? " · капитан" : ""}` : (p.battle?.reason || "—")),
       h("td", {}, p.practical?.available ? `${fmt(p.practical.teamPercent, "%")}${p.practical.filledTable ? " · заполнил таблицу" : ""}. Личный вклад: не оценён` : "не оценивалась"),
       h("td", {}, fmt(p.metrics?.participation, "%")),
       h("td", {}, fmt(p.metrics?.contribution, "%")),

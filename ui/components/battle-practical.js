@@ -7,6 +7,7 @@
 // подписки Firestore и отрисовка. Ключи ответов читает только ведущий.
 import { h } from "../../shared/dom.js";
 import { subscribeBattle, updateBattle } from "../../core/battle.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 import {
   subscribeTask, subscribeSubmission, saveDraft, submitTable, setupPractical, setTaskStatus,
   loadKeys, loadTaskStatus, confirmTeamResult, saveFinalPracticalResult
@@ -16,7 +17,6 @@ import { createHostController, practicalEnabled, totalScores, practicalLine } fr
 import { roleInBattle } from "./battle-play.js";
 import { buildPracticalPlayer, buildPracticalScreen } from "./practical.js";
 
-const TEAM_NAME = { a: "Команда А", b: "Команда Б" };
 const safe = (fn) => { try { fn?.(); } catch { /* отписка */ } };
 const watch = (fn) => { try { return fn(); } catch (err) { console.warn("Практика Battle:", err); return () => {}; } };
 
@@ -29,8 +29,9 @@ function totalsEl() {
       const line = practicalLine(battle);
       if (!practicalEnabled(battle) || (!battle?.practicalDone?.a && !battle?.practicalDone?.b)) { el.hidden = true; return; }
       const t = totalScores(battle);
+      const names = teamNamesOf(battle?.settings);
       el.hidden = false;
-      el.textContent = `Практика: А ${line.a}, Б ${line.b}. Счёт с практикой: А ${t.a} — Б ${t.b}.`;
+      el.textContent = `Практика: ${names.a} ${line.a}, ${names.b} ${line.b}. Счёт с практикой: ${names.a} ${t.a} — ${names.b} ${t.b}.`;
     }
   };
 }
@@ -62,7 +63,8 @@ function mountPlayer({ code, uid }) {
     api, getMe,
     submitLabel: "Проверить",
     submitConfirm: "После проверки таблицу нельзя изменить. Проверить?",
-    pendingNote: "Таблица отправлена. Идёт проверка…"
+    pendingNote: "Таблица отправлена. Идёт проверка…",
+    teamName: (t) => teamNamesOf(battle?.settings)[t]
   });
   const total = totalsEl();
   const el = h("section", { class: "battle-practical", hidden: "hidden", "aria-label": "Таблица после Battle" }, view.el, total.el);
@@ -98,7 +100,7 @@ function mountScreen({ code }) {
   let tasks = {};
   let subs = {};
   const unsubs = [];
-  const view = buildPracticalScreen();
+  const view = buildPracticalScreen({ teamName: (t) => teamNamesOf(battle?.settings)[t] });
   const total = totalsEl();
   const el = h("section", { class: "battle-practical", hidden: "hidden", "aria-label": "Таблица после Battle" }, view.el, total.el);
   const push = () => view.update({ tasks, submissions: subs });
@@ -151,8 +153,9 @@ function mountHost({ code, tables, onToast }) {
         : s?.status === "submitted" ? "проверяется…"
         : s ? "заполняет" : "ждёт";
       const r = t?.result;
+      const names = teamNamesOf(battle?.settings);
       return h("p", { class: "pr-host-team", "data-team": team },
-        h("b", {}, `${TEAM_NAME[team]}: `), state,
+        h("b", {}, `${names[team]}: `), state,
         r ? ` — ${r.score} из ${r.max} (${r.percent}%)` : "");
     }));
     total.paint(battle);

@@ -133,7 +133,7 @@ test("результат: правильный ответ и очки показ
   const v = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {} });
   v.update(battle({ phase: "question_result", currentRound: cr, roundSummaries: [{ index: 0, kind: "main", correct: [1], teams: { a: { mode: "vote", status: "resolved", selected: [1], points: { total: 8 } }, b: { mode: "vote", status: "timeout", selected: [], points: { total: 0 } } } }] }));
   assert.equal(findAll(v.el, (e) => e.attrs["data-state"] === "correct").length, 1);
-  assert.match(all(v.el), /A: \+8 · B: \+0/);
+  assert.match(all(v.el), /Команда 1: \+8 · Команда 2: \+0/);
   v.destroy();
 });
 
@@ -152,7 +152,7 @@ test("запасной и выбывший не голосуют", () => {
 test("итог: победитель и счёт; текст «null» не появляется", () => {
   const v = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {} });
   v.update(battle({ phase: "finished", winner: "a", currentRound: null }));
-  assert.match(all(v.el), /Победила команда A/);
+  assert.match(all(v.el), /Победила Команда 1/);
   assert.doesNotMatch(all(v.el), /null|undefined/);
   v.destroy();
 });
@@ -166,7 +166,7 @@ test("проектор: команды, капитаны, счёт, число �
   assert.match(t, /Проголосовали: 0 из 3 · 0%/);
   assert.doesNotMatch(t, /null|undefined/);
   s.update(battle({ phase: "finished", winner: "b", scores: { a: 1, b: 9 }, currentRound: null }));
-  assert.match(all(s.el), /Победила Команда Б/);
+  assert.match(all(s.el), /Победила Команда 2/);
   s.destroy();
 });
 
@@ -313,8 +313,8 @@ test("ведущий: после завершения виден итог и т�
   host.render();
   const text = all(host.el);
   assert.match(text, /Итоговая таблица Battle/, "таблица показана ведущему");
-  assert.match(text, /Команда А/);
-  assert.match(text, /Команда Б/);
+  assert.match(text, /Команда 1/);
+  assert.match(text, /Команда 2/);
   assert.doesNotMatch(text, /null|undefined/);
   host.stop();
 });

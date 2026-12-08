@@ -12,11 +12,11 @@
 // Чего нет в источнике — null (интерфейс показывает «—»), значения не
 // выдумываются. Личные ответы участников (кто что выбрал) в публичный документ
 // не попадают и сюда не копируются; из снимка берутся только агрегаты участия.
-import { isFullyCorrect, isAvailableInRound } from "./battle-logic.js";
+import { isFullyCorrect, isAvailableInRound, teamNamesOf, DEFAULT_TEAM_NAMES } from "./battle-logic.js";
 import { totalScores } from "./battle-practical.js";
 
 export const TEAM_IDS = ["a", "b"];
-export const TEAM_NAME = { a: "Команда А", b: "Команда Б" };
+export const TEAM_NAME = Object.freeze({ a: DEFAULT_TEAM_NAMES.a, b: DEFAULT_TEAM_NAMES.b });
 export const ROLE_LABEL = {
   captain: "Капитан", player: "Игрок", substitute: "Игрок (замена)",
   eliminated: "Выбыл", reserve: "Запасной"
@@ -41,8 +41,9 @@ export function outcomeOf(battle) {
   const winnerId = TEAM_IDS.includes(battle?.winner) ? battle.winner : null;
   const tie = finished && !winnerId && Boolean(battle?.tie);
   const early = Boolean(battle?.finishedEarly);
+  const names = teamNamesOf(battle?.settings);
   let text = "Битва продолжается";
-  if (finished) text = winnerId ? `Победила ${TEAM_NAME[winnerId]}` : (tie ? "Ничья" : "Битва завершена");
+  if (finished) text = winnerId ? `Победила ${names[winnerId]}` : (tie ? "Ничья" : "Битва завершена");
   return { finished, winnerId, tie, early, text: finished && early ? `${text} (досрочно)` : text };
 }
 
@@ -126,11 +127,12 @@ export function buildBattleSummary({ battle, nameOf = (u) => u, report = null } 
   const outcome = outcomeOf(battle);
   const score = scoreLine(battle);
   const pointsOf = (id) => (Number.isFinite(Number(battle.scores?.[id])) ? Number(battle.scores[id]) : null);
+  const names = teamNamesOf(battle?.settings);
 
   const teams = {};
   for (const id of TEAM_IDS) {
     teams[id] = {
-      id, name: TEAM_NAME[id],
+      id, name: names[id],
       points: pointsOf(id),
       bonus: Number.isFinite(Number(battle.bonuses?.[id])) ? Number(battle.bonuses[id]) : null,
       // Верные ответы команды: готовый счётчик игры, иначе — по раундам.
@@ -169,7 +171,7 @@ export function buildBattleSummary({ battle, nameOf = (u) => u, report = null } 
       uid,
       name: String(rp?.name || nameOf(uid) || uid),
       teamId,
-      teamName: teamId ? TEAM_NAME[teamId] : "—",
+      teamName: teamId ? names[teamId] : "—",
       role,
       roleLabel: ROLE_LABEL[role],
       teamCorrect,

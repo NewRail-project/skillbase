@@ -110,7 +110,7 @@ test("экран: победитель объявляется баннером �
   screen.update(base({ phase: "finished", winner: "a", scores: { a: 30, b: 20 } }));
   const result = findOne(screen.el, e => e.className === "bs-result");
   assert.equal(result.getAttribute("data-winner"), "a");
-  assert.match(text(result), /Победила Команда А/);
+  assert.match(text(result), /Победила Команда 1/);
   assert.match(text(result), /30 : 20/);
   const panelA = findOne(screen.el, e => e.className === "bs-team" && e.getAttribute("data-team") === "a");
   const panelB = findOne(screen.el, e => e.className === "bs-team" && e.getAttribute("data-team") === "b");

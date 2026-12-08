@@ -42,10 +42,10 @@ function teamsTable(s) {
 function questionsTable(s) {
   const q = s.questions;
   if (!q.total) return h("p", { class: "muted" }, "Основных вопросов не было.");
-  const row = (id, name) => {
+  const row = (id) => {
     const t = q.byTeam[id];
     return h("tr", {},
-      cell("Команда", name),
+      cell("Команда", s.teams[id].name),
       cell("Верно", num(t.correct)),
       cell("Неверно", num(t.wrong)),
       cell("Ответ не засчитан", num(t.notCounted)),
@@ -55,7 +55,7 @@ function questionsTable(s) {
   return h("div", { class: "table-wrap" },
     h("table", { class: "table table-stack bsum-table", "aria-label": "Статистика по вопросам" },
       h("thead", {}, h("tr", {}, ...["Команда", "Верно", "Неверно", "Ответ не засчитан", "Капитан сам / голосование", "Споров"].map((t) => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, row("a", "Команда А"), row("b", "Команда Б"))),
+      h("tbody", {}, row("a"), row("b"))),
     q.extra ? h("p", { class: "muted" }, `Решающих раундов капитанов: ${q.extra}.`) : null);
 }
 
@@ -64,7 +64,7 @@ function playersTable(s) {
     const voted = p.participated === null ? DASH : `${p.participated}${p.available !== null ? ` из ${p.available}` : ""}`;
     return h("tr", { "data-uid": p.uid, "data-role": p.role },
       cell("Участник", h("b", {}, p.name)),
-      cell("Команда", p.teamId ? p.teamId.toUpperCase().replace("A", "А").replace("B", "Б") : DASH),
+      cell("Команда", p.teamId ? (s.teams[p.teamId]?.name || DASH) : DASH),
       cell("Роль", p.roleLabel),
       cell("Верных ответов команды", num(p.teamCorrect)),
       cell("Голосовал", voted),

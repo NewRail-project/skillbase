@@ -8,6 +8,7 @@ import { State } from "../../core/auth.js";
 import { getRoom, getRoomHistory } from "../../core/rooms.js";
 import { loadPracticalSnapshot, loadConfirmedResult } from "../../core/practical-store.js";
 import { battleRoomReport } from "../../core/battle-report.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 import { buildReportView } from "./lesson-report-view.js";
 
 export function buildBattleReportPanel({ code, onToast = () => {} }) {
@@ -41,6 +42,7 @@ export function buildBattleReportPanel({ code, onToast = () => {} }) {
         dateMs: history.finishedAtMs || history.savedAtMs || Date.now(),
         history, practicalSnapshot: snapshot, confirmed
       });
+      report.teamNames = room?.battleSettings || null;
       box.replaceChildren(buildReportView(report));
       status.textContent = confirmed ? "" : "Таблица ещё не проверена или не задана: её результат в ведомость не входит. Нажмите кнопку ещё раз после проверки.";
     } catch (err) {

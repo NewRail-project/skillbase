@@ -24,7 +24,7 @@ import {
   REINFORCEMENT_QUESTION_FORMAT, REINFORCEMENT_FORMAT_LABEL,
   DEFAULT_REINFORCEMENT, REINFORCEMENT_SEC_LIMITS
 } from "../../core/lesson-plan.js";
-import { BATTLE_PRESET_LIMITS, DISTRIBUTION, DISTRIBUTION_LABEL } from "../../core/battle-logic.js";
+import { BATTLE_PRESET_LIMITS, DISTRIBUTION, DISTRIBUTION_LABEL, sanitizeTeamName, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
 import { buildPracticalEditor } from "../components/practical-editor.js";
 import { toast } from "../components/toast.js";
 
@@ -151,6 +151,10 @@ async function editorPage(id) {
   battleCount.min = String(BATTLE_PRESET_LIMITS.countMin); battleCount.max = String(BATTLE_PRESET_LIMITS.countMax);
   const battleSec = num("ls-battle-sec", plan.battle.questionSeconds);
   battleSec.min = String(BATTLE_PRESET_LIMITS.secMin); battleSec.max = String(BATTLE_PRESET_LIMITS.secMax);
+  const battleNameA = h("input", { id: "ls-battle-name-a", type: "text", maxlength: "30" });
+  battleNameA.value = sanitizeTeamName(plan.battle.teamNameA, DEFAULT_TEAM_NAMES.a);
+  const battleNameB = h("input", { id: "ls-battle-name-b", type: "text", maxlength: "30" });
+  battleNameB.value = sanitizeTeamName(plan.battle.teamNameB, DEFAULT_TEAM_NAMES.b);
   // Распределение команд и резерв: уходят в battle-план → battleSettings комнаты.
   const battleDistribution = h("select", { id: "ls-battle-distribution" },
     ...Object.values(DISTRIBUTION).map(v => h("option", { value: v }, DISTRIBUTION_LABEL[v])));
@@ -216,6 +220,9 @@ async function editorPage(id) {
     h("div", { class: "ls-grid" },
       h("div", { class: "ls-field" }, h("label", { for: "ls-battle-count" }, "Количество вопросов"), battleCount),
       h("div", { class: "ls-field" }, h("label", { for: "ls-battle-sec" }, "Время на вопрос, сек"), battleSec)),
+    h("div", { class: "ls-grid" },
+      h("div", { class: "ls-field" }, h("label", { for: "ls-battle-name-a" }, "Название команды 1"), battleNameA),
+      h("div", { class: "ls-field" }, h("label", { for: "ls-battle-name-b" }, "Название команды 2"), battleNameB)),
     h("div", { class: "ls-field" }, h("label", { for: "ls-battle-distribution" }, "Распределение команд (после капитанов)"), battleDistribution),
     h("label", { class: "ls-stage", for: "ls-battle-noreserve" }, battleNoReserve,
       h("span", {}, h("b", {}, "Без резерва"), h("small", {}, "все участники играют; команды различаются не больше чем на одного"))));
@@ -305,7 +312,9 @@ async function editorPage(id) {
     },
     battle: {
       battleTestId: battleBank.value, questionCount: battleCount.value, questionSeconds: battleSec.value,
-      distribution: battleDistribution.value, noReserve: battleNoReserve.checked
+      distribution: battleDistribution.value, noReserve: battleNoReserve.checked,
+      teamNameA: sanitizeTeamName(battleNameA.value, DEFAULT_TEAM_NAMES.a),
+      teamNameB: sanitizeTeamName(battleNameB.value, DEFAULT_TEAM_NAMES.b)
     },
     tasks: { a: editors.a.getTask(), b: editors.b.getTask() },
     grading: { weights: Object.fromEntries(Object.entries(w).map(([k, el]) => [k, el.value])), thresholds: Object.fromEntries(Object.entries(th).map(([k, el]) => [k, el.value])) }

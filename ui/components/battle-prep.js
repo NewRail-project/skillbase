@@ -7,7 +7,8 @@ import { avatarChip } from "./avatar.js";
 import {
   normalizeSettings, pickCaptains, resolveCaptainsAfterDuel, buildRoster,
   DISTRIBUTION, DISTRIBUTION_LABEL, participationOrder, sanitizeDistribution,
-  movePlayer, setCaptain, teamSizes, createSeededRng, DEFAULT_BATTLE_SETTINGS
+  movePlayer, setCaptain, teamSizes, createSeededRng, DEFAULT_BATTLE_SETTINGS,
+  sanitizeTeamName, DEFAULT_TEAM_NAMES
 } from "../../core/battle-logic.js";
 import { duelWinnersFor } from "../../core/duel-logic.js";
 
@@ -69,7 +70,9 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
       questionCount: form.questionCount,
       questionSeconds: form.questionSeconds,
       noReserve: form.noReserve === true,
-      distribution: sanitizeDistribution(form.distribution)
+      distribution: sanitizeDistribution(form.distribution),
+      teamNameA: sanitizeTeamName(form.teamNameA, DEFAULT_TEAM_NAMES.a),
+      teamNameB: sanitizeTeamName(form.teamNameB, DEFAULT_TEAM_NAMES.b)
     });
   }
 
@@ -351,6 +354,8 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     // оверлей убирается — конфликтующих анимаций не бывает.
     stopAnimation();
     const sizes = roster ? teamSizes(roster) : null;
+    const teamNameA = sanitizeTeamName(form.teamNameA, DEFAULT_TEAM_NAMES.a);
+    const teamNameB = sanitizeTeamName(form.teamNameB, DEFAULT_TEAM_NAMES.b);
     root.replaceChildren(
       h("h2", {}, "Подготовка Командной битвы"),
       h("p", { class: "muted" }, `Участников: ${players.length}. Капитаны — 1-е и 2-е места Live; остальные — ${distributionHint(form.distribution)}.`),
@@ -366,6 +371,10 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
           h("select", { onchange: (e) => { form.questionOrder = e.target.value; notify(); } },
             h("option", { value: "random", selected: form.questionOrder === "random" }, "Случайный"),
             h("option", { value: "set", selected: form.questionOrder === "set" }, "Заданный"))),
+        h("label", { class: "field" }, "Название команды 1",
+          h("input", { type: "text", maxlength: "30", value: sanitizeTeamName(form.teamNameA, DEFAULT_TEAM_NAMES.a), oninput: (e) => { form.teamNameA = e.target.value; notify(); } })),
+        h("label", { class: "field" }, "Название команды 2",
+          h("input", { type: "text", maxlength: "30", value: sanitizeTeamName(form.teamNameB, DEFAULT_TEAM_NAMES.b), oninput: (e) => { form.teamNameB = e.target.value; notify(); } })),
         num("teamworkThreshold", "Порог командной работы (0–1)", { min: 0.1, max: 1, step: 0.05 }),
         h("label", { class: "field" }, "Распределение команд",
           h("select", { "data-role": "distribution", onchange: (e) => { form.distribution = e.target.value; notify(); } },
@@ -383,11 +392,11 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
       // (по ним анимация стартует), но data-team нет — составов ещё нет.
       roster ? h("div", { class: "battle-prep-out" },
         h("div", { class: "battle-prep-rosters" },
-          group(TEAMS.a.title, roster.teams.a, "a"),
-          group(TEAMS.b.title, roster.teams.b, "b")),
+          group(teamNameA, roster.teams.a, "a"),
+          group(teamNameB, roster.teams.b, "b")),
         group("Общий резерв", roster.reserve, "reserve"),
         h("p", { class: "muted bp-summary" },
-          `Итог: ${TEAMS.a.title} — ${sizes.a} · ${TEAMS.b.title} — ${sizes.b} · резерв — ${sizes.reserve}`),
+          `Итог: ${teamNameA} — ${sizes.a} · ${teamNameB} — ${sizes.b} · резерв — ${sizes.reserve}`),
         h("div", { class: "btn-row" }, startBattleButton()))
       : h("div", { class: "battle-prep-empty bp-pool", role: "status" },
           h("div", { class: "bp-pool-head" },

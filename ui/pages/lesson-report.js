@@ -12,6 +12,7 @@ import { loadCss } from "../../shared/load-css.js";
 import { getRoom } from "../../core/rooms.js";
 import { saveLessonHistory, loadLessonHistory, lessonErrorText, saveLessonDecisions, loadLessonReportSources } from "../../core/lesson-store.js";
 import { buildLessonReport, practicalForReport, cleanDecisions } from "../../core/lesson-report.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 import { reportPlanOfRun } from "../../core/lesson-plan.js";
 import { buildReportView } from "../components/lesson-report-view.js";
 import { toast } from "../components/toast.js";
@@ -75,10 +76,14 @@ async function render(page, code) {
     }, 600);
   };
   const box = h("div", {});
-  const assemble = () => buildLessonReport({
-    plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
-    entry, final, battle: entry.battle || null, practical, reinforcement, decisions: cleanDecisions(decisions)
-  });
+  const assemble = () => {
+    const r = buildLessonReport({
+      plan, run, hostName: room.hostName || "", dateMs: run.startedAt || null,
+      entry, final, battle: entry.battle || null, practical, reinforcement, decisions: cleanDecisions(decisions)
+    });
+    r.teamNames = room?.battleSettings || null;
+    return r;
+  };
   let report = assemble();
   const paint = () => box.replaceChildren(buildReportView(report, {
     editable: true, decisions,

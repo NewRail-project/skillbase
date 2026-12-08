@@ -882,7 +882,10 @@ export function lessonHistoryRow(doc) {
     participants: r.participants ?? 0,
     battle: r.summary?.battle?.available ? { winner: r.summary.battle.winner ?? null, tie: Boolean(r.summary.battle.tie) } : null,
     practical: r.summary?.practical?.available ? { winner: r.summary.practical.winner ?? null, tie: Boolean(r.summary.practical.tie) } : null,
-    completion: r.completion?.percent ?? null
+    completion: r.completion?.percent ?? null,
+    // Названия команд (настройки) — только если отчёт их сохранил: форма
+    // строки старых записей не меняется (deepEqual-совместимость).
+    ...(r.teamNames ? { teamNames: r.teamNames } : {})
   };
 }
 

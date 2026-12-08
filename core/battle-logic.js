@@ -33,6 +33,9 @@ const DISTRIBUTION_VALUES = Object.values(DISTRIBUTION);
 // Значение из сохранённых настроек: неизвестное или отсутствующее — случайное.
 export const sanitizeDistribution = (value) => (DISTRIBUTION_VALUES.includes(value) ? value : DISTRIBUTION.RANDOM);
 
+export const TEAM_NAME_MAX = 30;
+export const DEFAULT_TEAM_NAMES = Object.freeze({ a: "Команда 1", b: "Команда 2" });
+
 export const DEFAULT_BATTLE_SETTINGS = Object.freeze({
   minPlayers: 8,
   distribution: DISTRIBUTION.RANDOM,
@@ -57,8 +60,24 @@ export const DEFAULT_BATTLE_SETTINGS = Object.freeze({
   questionOrder: "random",
   // Предложение §31.4: ручной выход игрока — те же 60 с; решение
   // преподавателя «выбыл» — немедленно.
-  manualLeaveGrace: true
+  manualLeaveGrace: true,
+  teamNameA: DEFAULT_TEAM_NAMES.a,
+  teamNameB: DEFAULT_TEAM_NAMES.b
 });
+
+export function sanitizeTeamName(value, fallback) {
+  if (typeof value !== "string") return fallback;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  if (!cleaned) return fallback;
+  return [...cleaned].slice(0, TEAM_NAME_MAX).join("");
+}
+
+export function teamNamesOf(settings) {
+  return {
+    a: sanitizeTeamName(settings?.teamNameA, DEFAULT_TEAM_NAMES.a),
+    b: sanitizeTeamName(settings?.teamNameB, DEFAULT_TEAM_NAMES.b)
+  };
+}
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -79,6 +98,8 @@ export function normalizeSettings(input = {}) {
       errors.push(`Параметр «${key}» должен быть числом.`);
     }
   }
+  s.teamNameA = sanitizeTeamName(s.teamNameA, DEFAULT_TEAM_NAMES.a);
+  s.teamNameB = sanitizeTeamName(s.teamNameB, DEFAULT_TEAM_NAMES.b);
   const near = (a, b) => Math.abs(a - b) < 1e-9;
   if (!near(s.shareCorrectness + s.shareSpeed + s.shareTeamwork, 1)) errors.push("Доли правильности, скорости и командной работы должны давать 100%.");
   if (!near(s.weightLive + s.weightBattle, 1)) errors.push("Веса Live и битвы должны давать 100%.");
@@ -959,6 +980,8 @@ export function sanitizeBattlePreset(input = {}) {
   // этих полей остаются прежними (случайно, с резервом), тесты на умолчания не меняются.
   if (DISTRIBUTION_VALUES.includes(input?.distribution)) out.distribution = input.distribution;
   if (typeof input?.noReserve === "boolean") out.noReserve = input.noReserve;
+  if (typeof input?.teamNameA === "string") out.teamNameA = sanitizeTeamName(input.teamNameA, DEFAULT_TEAM_NAMES.a);
+  if (typeof input?.teamNameB === "string") out.teamNameB = sanitizeTeamName(input.teamNameB, DEFAULT_TEAM_NAMES.b);
   return out;
 }
 

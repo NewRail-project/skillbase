@@ -3,10 +3,11 @@
 // автоматический шаг раунда и показывает состояние. Правильный ответ виден
 // ведущему после закрытия вопроса.
 import { h } from "../../shared/dom.js";
+import { createBattleQuestionScroll } from "./battle-scroll.js";
 import { buildRope } from "./battle-rope.js";
 import { battleQuestionContent } from "./battle-play.js";
 import { createBattleTimer } from "./battle-timer.js";
-import { PHASES, isGameComplete, isActivePlayer } from "../../core/battle-logic.js";
+import { PHASES, isGameComplete, isActivePlayer, teamNamesOf, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
 import { buildBattleSummary } from "../../core/battle-summary.js";
 import { battleSummaryView } from "./battle-summary-view.js";
 
@@ -33,12 +34,16 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
   const roundTimer = createBattleTimer({ now: () => game.now(), className: "bs-timer battle-timer" });
   const scoreA = h("div", { class: "battle-score" }, "0");
   const scoreB = h("div", { class: "battle-score" }, "0");
+  const names = teamNamesOf(game.state.settings);
+  const nameElA = h("div", {}, names.a);
+  const nameElB = h("div", {}, names.b);
   const el = h("div", { class: "battle-view battle-host" },
     h("div", { class: "battle-head" },
-      h("div", { class: "battle-team", "data-team": "a" }, h("div", {}, "Команда A"), scoreA),
+      h("div", { class: "battle-team", "data-team": "a" }, nameElA, scoreA),
       roundTimer.el,
-      h("div", { class: "battle-team", "data-team": "b" }, h("div", {}, "Команда B"), scoreB)),
+      h("div", { class: "battle-team", "data-team": "b" }, nameElB, scoreB)),
     rope.el, body);
+  const scrollQuestion = createBattleQuestionScroll(() => el.querySelector(".battle-question"));
 
   let busy = false;
   let finishedHandled = false;
@@ -120,8 +125,9 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
     const r = game.round;
     const mode = r?.modes?.[id];
     const v = game.voted[id];
+    const names = teamNamesOf(game.state.settings);
     const modeText = !r ? "" : mode === "self" ? "капитан отвечает сам" : mode === "vote" ? `${v.voted} из ${v.total} проголосовали` : "капитан выбирает";
-    return h("li", {}, h("span", { class: "battle-chip", "data-team": id }, `Команда ${id.toUpperCase()}`),
+    return h("li", {}, h("span", { class: "battle-chip", "data-team": id }, `${names[id]}`),
       ` капитан ${nameOf(game.state.roster.captains[id])}${modeText ? " · " + modeText : ""}`);
   }
 
@@ -136,6 +142,9 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
   }
 
   function render() {
+    const names = teamNamesOf(game.state.settings);
+    if (nameElA.textContent !== names.a) nameElA.textContent = names.a;
+    if (nameElB.textContent !== names.b) nameElB.textContent = names.b;
     scoreA.textContent = String(game.state.scores.a);
     scoreB.textContent = String(game.state.scores.b);
     rope.set(game.rope());
@@ -179,8 +188,8 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
     if (phase === PHASES.FINISHED) {
       const w = game.state.winner;
       parts.push(h("div", { class: "battle-result" },
-        h("h2", {}, w ? `Победила команда ${w.toUpperCase()}` : "Ничья"),
-        h("p", {}, `Счёт: A ${game.state.scores.a} — B ${game.state.scores.b}${game.state.finishedEarly ? " (досрочно)" : ""}`)));
+        h("h2", {}, w ? `Победила ${names[w]}` : "Ничья"),
+        h("p", {}, `Счёт: ${names.a} ${game.state.scores.a} — ${names.b} ${game.state.scores.b}${game.state.finishedEarly ? " (досрочно)" : ""}`)));
       // Итоговая таблица — та же, что у участников, проектора и в истории.
       // Источник: снимок итогов (личное участие), иначе состав и раунды игры.
       const source = finalSnapshot || { ...game.state, finalRoster: game.state.roster, phase: "finished" };
@@ -189,6 +198,8 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
     }
     parts.push(playersList());
     body.replaceChildren(...parts);
+    const rNow = game.round;
+    scrollQuestion(rNow ? `${rNow.kind || "main"}:${rNow.index}:${rNow.question?.id ?? ""}` : "none");
   }
 
   render();

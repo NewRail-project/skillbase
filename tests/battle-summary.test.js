@@ -79,7 +79,7 @@ test("таблица: участники по алфавиту (кириллиц
   assert.equal(s.questions.byTeam.a.tiebreak, null, "споры в публичном документе не записаны → «—»");
   assert.equal(s.outcome.winnerId, "a");
   const view = text(battleSummaryView(s));
-  assert.match(view, /Победила Команда А/);
+  assert.match(view, /Победила Команда 1/);
   assert.match(view, /—/);
   assert.match(view, /Участники \(9\) — по алфавиту/);
 });
@@ -101,9 +101,9 @@ test("таблица: роли, замена и выбывание; верные
 });
 
 test("исход: победитель и ничья", () => {
-  assert.equal(outcomeOf({ phase: "finished", winner: "b" }).text, "Победила Команда Б");
+  assert.equal(outcomeOf({ phase: "finished", winner: "b" }).text, "Победила Команда 2");
   assert.equal(outcomeOf({ phase: "finished", winner: null, tie: true }).text, "Ничья");
-  assert.equal(outcomeOf({ phase: "finished", winner: "a", finishedEarly: true }).text, "Победила Команда А (досрочно)");
+  assert.equal(outcomeOf({ phase: "finished", winner: "a", finishedEarly: true }).text, "Победила Команда 1 (досрочно)");
   assert.equal(outcomeOf({ phase: "voting" }).finished, false);
   const tie = buildBattleSummary({ battle: { phase: "finished", tie: true, scores: { a: 5, b: 5 }, teams: { a: ["u1"], b: ["u2"] }, captains: {}, roundSummaries: [] }, nameOf });
   assert.equal(tie.outcome.tie, true);

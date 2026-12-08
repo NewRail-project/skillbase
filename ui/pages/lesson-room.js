@@ -8,6 +8,7 @@ import { State } from "../../core/auth.js";
 import { loadCss } from "../../shared/load-css.js";
 import { loadTest } from "../../core/editor.js";
 import { subscribeBattle } from "../../core/battle.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 import { loadMaterialProgress } from "../../core/materials.js";
 import {
   advanceLesson, skipLessonStage, startFinalRoom, startReinforcementRoom, loadLessonPlan, subscribeRoomState, lessonErrorText
@@ -205,7 +206,10 @@ function createPracticalMount(kind, { code, getRoom, getMe }) {
       saveDraft: (cells) => saveDraft(code, team, latestTask, cells),
       submit: (cells) => submitTable(code, team, latestTask, cells)
     };
-    view = buildPracticalPlayer({ api, getMe, hostEntry: true });
+    view = buildPracticalPlayer({
+      api, getMe, hostEntry: true,
+      teamName: (t) => teamNamesOf(getRoom()?.battleSettings)[t]
+    });
     const push = () => { latestTask = tasks[team] || null; view.update({ task: latestTask, submission: subs[team] || null }); };
     const resubscribe = () => {
       const next = getMe()?.team;
@@ -242,9 +246,9 @@ function createPracticalMount(kind, { code, getRoom, getMe }) {
       returnForRevision: (team) => returnForRevision(code, team),
       confirm: (x) => confirmResult(code, x)
     };
-    view = buildPracticalHost({ api });
+    view = buildPracticalHost({ api, teamName: (t) => teamNamesOf(getRoom()?.battleSettings)[t] });
   } else {
-    view = buildPracticalScreen();
+    view = buildPracticalScreen({ teamName: (t) => teamNamesOf(getRoom()?.battleSettings)[t] });
   }
   const push = () => view.update({ tasks, submissions: subs });
   for (const team of TEAMS) {

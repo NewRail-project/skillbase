@@ -5,9 +5,9 @@
 import { h } from "../../shared/dom.js";
 import { loadCss } from "../../shared/load-css.js";
 import { listLessonHistory, lessonHistoryRow, sortLessonHistory, lessonErrorText } from "../../core/lesson-store.js";
+import { teamNamesOf } from "../../core/battle-logic.js";
 
-const TEAM = { a: "Команда А", b: "Команда Б" };
-const outcome = (x) => (!x ? "не проводилась" : x.tie ? "ничья" : x.winner ? `победила ${TEAM[x.winner]}` : "—");
+const outcome = (x, names) => (!x ? "не проводилась" : x.tie ? "ничья" : x.winner ? `победила ${names[x.winner]}` : "—");
 
 export default async function LessonHistoryPage() {
   try { await loadCss("ui/css/lessons.css"); } catch (err) { console.warn("Стили занятий не загрузились:", err); }
@@ -31,13 +31,14 @@ export default async function LessonHistoryPage() {
 
 function card(r) {
   const date = r.dateMs ? new Date(r.dateMs).toLocaleDateString("ru-RU") : "—";
+  const names = teamNamesOf(r.teamNames);
   return h("article", { class: "panel lesson-card" },
     h("h2", {}, r.topic),
     h("p", { class: "muted" }, `${date}${r.subjectName ? ` · ${r.subjectName}` : ""}`),
     h("ul", { class: "lesson-facts" },
       h("li", {}, `Участников: ${r.participants}`),
-      h("li", {}, `Battle: ${outcome(r.battle)}`),
-      h("li", {}, `Практика: ${outcome(r.practical)}`),
+      h("li", {}, `Battle: ${outcome(r.battle, names)}`),
+      h("li", {}, `Практика: ${outcome(r.practical, names)}`),
       r.completion === null ? null : h("li", {}, `Выполнение: ${r.completion}%`)),
     h("a", { class: "btn primary", href: `#lesson-report/${encodeURIComponent(r.code)}` }, "Открыть отчёт"));
 }
