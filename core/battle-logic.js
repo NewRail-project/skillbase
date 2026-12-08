@@ -955,6 +955,10 @@ export function sanitizeBattlePreset(input = {}) {
   };
   const id = String(input?.battleTestId ?? "").trim();
   if (id && id.length <= 200 && !id.includes("/")) out.battleTestId = id;
+  // Распределение и резерв — только если заданы: старые сценарии и комнаты без
+  // этих полей остаются прежними (случайно, с резервом), тесты на умолчания не меняются.
+  if (DISTRIBUTION_VALUES.includes(input?.distribution)) out.distribution = input.distribution;
+  if (typeof input?.noReserve === "boolean") out.noReserve = input.noReserve;
   return out;
 }
 

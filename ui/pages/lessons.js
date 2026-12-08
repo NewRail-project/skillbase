@@ -24,7 +24,7 @@ import {
   REINFORCEMENT_QUESTION_FORMAT, REINFORCEMENT_FORMAT_LABEL,
   DEFAULT_REINFORCEMENT, REINFORCEMENT_SEC_LIMITS
 } from "../../core/lesson-plan.js";
-import { BATTLE_PRESET_LIMITS } from "../../core/battle-logic.js";
+import { BATTLE_PRESET_LIMITS, DISTRIBUTION, DISTRIBUTION_LABEL } from "../../core/battle-logic.js";
 import { buildPracticalEditor } from "../components/practical-editor.js";
 import { toast } from "../components/toast.js";
 
@@ -151,6 +151,12 @@ async function editorPage(id) {
   battleCount.min = String(BATTLE_PRESET_LIMITS.countMin); battleCount.max = String(BATTLE_PRESET_LIMITS.countMax);
   const battleSec = num("ls-battle-sec", plan.battle.questionSeconds);
   battleSec.min = String(BATTLE_PRESET_LIMITS.secMin); battleSec.max = String(BATTLE_PRESET_LIMITS.secMax);
+  // Распределение команд и резерв: уходят в battle-план → battleSettings комнаты.
+  const battleDistribution = h("select", { id: "ls-battle-distribution" },
+    ...Object.values(DISTRIBUTION).map(v => h("option", { value: v }, DISTRIBUTION_LABEL[v])));
+  battleDistribution.value = plan.battle.distribution || DISTRIBUTION.RANDOM;
+  const battleNoReserve = h("input", { id: "ls-battle-noreserve", type: "checkbox" });
+  battleNoReserve.checked = plan.battle.noReserve === true;
   const w = { entry: num("ls-w-entry", plan.grading.weights.entry), battle: num("ls-w-battle", plan.grading.weights.battle), practical: num("ls-w-practical", plan.grading.weights.practical), final: num("ls-w-final", plan.grading.weights.final) };
   const th = { five: num("ls-t-five", plan.grading.thresholds.five), four: num("ls-t-four", plan.grading.thresholds.four), three: num("ls-t-three", plan.grading.thresholds.three) };
   const editors = { a: buildPracticalEditor({ team: "a", task: plan.tasks.a }), b: buildPracticalEditor({ team: "b", task: plan.tasks.b }) };
@@ -209,7 +215,10 @@ async function editorPage(id) {
     h("div", { class: "ls-field" }, h("label", { for: "ls-battle-bank" }, "Набор вопросов для Battle"), battleBank),
     h("div", { class: "ls-grid" },
       h("div", { class: "ls-field" }, h("label", { for: "ls-battle-count" }, "Количество вопросов"), battleCount),
-      h("div", { class: "ls-field" }, h("label", { for: "ls-battle-sec" }, "Время на вопрос, сек"), battleSec)));
+      h("div", { class: "ls-field" }, h("label", { for: "ls-battle-sec" }, "Время на вопрос, сек"), battleSec)),
+    h("div", { class: "ls-field" }, h("label", { for: "ls-battle-distribution" }, "Распределение команд (после капитанов)"), battleDistribution),
+    h("label", { class: "ls-stage", for: "ls-battle-noreserve" }, battleNoReserve,
+      h("span", {}, h("b", {}, "Без резерва"), h("small", {}, "все участники играют; команды различаются не больше чем на одного"))));
   const errors = h("div", { class: "form-error", role: "alert" });
   const status = h("p", { class: "form-hint", role: "status" }, "");
 
@@ -294,7 +303,10 @@ async function editorPage(id) {
         b: parseQuiz(teamAreaB.value).questions
       }
     },
-    battle: { battleTestId: battleBank.value, questionCount: battleCount.value, questionSeconds: battleSec.value },
+    battle: {
+      battleTestId: battleBank.value, questionCount: battleCount.value, questionSeconds: battleSec.value,
+      distribution: battleDistribution.value, noReserve: battleNoReserve.checked
+    },
     tasks: { a: editors.a.getTask(), b: editors.b.getTask() },
     grading: { weights: Object.fromEntries(Object.entries(w).map(([k, el]) => [k, el.value])), thresholds: Object.fromEntries(Object.entries(th).map(([k, el]) => [k, el.value])) }
   });

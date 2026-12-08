@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // tests/battle-distribution.test.js — режимы распределения участников Battle:
 // случайно / по порядку участия / по номерам (чётные-нечётные), режим резерва,
 // капитаны, нумерация по времени входа в Live, сохранение настроек.
@@ -198,4 +199,40 @@ test("подготовка: нажатие «Распределить» стро
   // Капитаны p1/p2 — Игрок 1 и 2; по порядку: 3→А, 4→Б, 5→А, 6→Б, 7→А, 8→Б.
   assert.deepEqual(names("a"), ["Игрок 1", "Игрок 3", "Игрок 5", "Игрок 7"]);
   assert.deepEqual(names("b"), ["Игрок 2", "Игрок 4", "Игрок 6", "Игрок 8"]);
+});
+
+// ---------- настройки сценария занятия ----------
+
+test("сценарий: распределение и резерв сохраняются в плане занятия и уходят в комнату", async () => {
+  const { sanitizeBattlePreset } = await import("../core/battle-logic.js");
+  const Plan = await import("../core/lesson-plan.js");
+  const plan = Plan.normalizePlan({ topic: "Т", stages: {}, battle: { distribution: PARITY, noReserve: true, questionCount: 5 } });
+  assert.equal(plan.battle.distribution, PARITY, "алгоритм в плане");
+  assert.equal(plan.battle.noReserve, true, "резерв в плане");
+  // Значения, которые пишутся в battleSettings комнаты при создании.
+  const preset = sanitizeBattlePreset(plan.battle);
+  assert.equal(preset.distribution, PARITY);
+  assert.equal(preset.noReserve, true);
+});
+
+test("сценарий: старые планы без новых полей не получают их и остаются прежними", async () => {
+  const { sanitizeBattlePreset } = await import("../core/battle-logic.js");
+  const Plan = await import("../core/lesson-plan.js");
+  assert.deepEqual(sanitizeBattlePreset({ questionCount: 12 }), { questionCount: 12, questionSeconds: 30 });
+  const plan = Plan.normalizePlan({ topic: "Т", stages: {}, battle: { questionCount: 7 } });
+  assert.equal(plan.battle.distribution, undefined, "поле не появляется без выбора");
+  assert.equal(plan.battle.noReserve, undefined);
+});
+
+test("сценарий: неизвестный алгоритм в плане отбрасывается", async () => {
+  const { sanitizeBattlePreset } = await import("../core/battle-logic.js");
+  assert.equal(sanitizeBattlePreset({ distribution: "alphabet" }).distribution, undefined);
+  assert.equal(sanitizeBattlePreset({ noReserve: "yes" }).noReserve, undefined, "только boolean");
+});
+
+test("редактор сценария: поля распределения и резерва есть и читаются при сохранении", () => {
+  const src = readFileSync(new URL("../ui/pages/lessons.js", import.meta.url), "utf8");
+  assert.match(src, /id: "ls-battle-distribution"/);
+  assert.match(src, /id: "ls-battle-noreserve"/);
+  assert.match(src, /distribution: battleDistribution\.value, noReserve: battleNoReserve\.checked/);
 });
