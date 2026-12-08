@@ -3973,7 +3973,8 @@ function saveBattleSettings(settings) {
   const value = {
     battleTestId: String(settings.battleTestId ?? ""),
     questionCount: Number(settings.questionCount) || 0,
-    questionSeconds: Number(settings.questionSeconds) || 0
+    questionSeconds: Number(settings.questionSeconds) || 0,
+    noReserve: settings.noReserve === true
   };
   if (!value.battleTestId) delete value.battleTestId;
   updateDoc(doc(db, "rooms", code), {
@@ -4014,6 +4015,7 @@ function battlePrepPanel(room) {
       battleTestId: saved.battleTestId,
       questionCount: saved.questionCount ?? local.battleSet?.main?.count ?? undefined,
       questionSeconds: saved.questionSeconds ?? local.battleSet?.main?.questionSeconds ?? undefined,
+      noReserve: saved.noReserve === true,
       ...(countMain(local.battleSet) ? { questionOrder: local.battleSet.main.order } : {})
     },
     hint: preparedBattleHint(),

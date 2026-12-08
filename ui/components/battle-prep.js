@@ -58,7 +58,8 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     onSaveSettings({
       battleTestId: bankId,
       questionCount: form.questionCount,
-      questionSeconds: form.questionSeconds
+      questionSeconds: form.questionSeconds,
+      noReserve: form.noReserve === true
     });
   }
 
