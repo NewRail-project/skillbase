@@ -40,8 +40,10 @@ test("панель доступна администратору и только
 });
 
 test("quiz.js создаёт панель только по проверке роли и очищает её", () => {
-  assert.match(quizSrc, /if \(canUseAdminDiagnostics\(\{ profile, trial, guest, learner \}\)\)\s*\{\s*diagPanel = createAdminDiagPanel/);
+  assert.match(quizSrc, /if \(canUseAdminDiagnostics\(\{ profile, guest, learner \}\)\)\s*\{\s*diagPanel = createAdminDiagPanel/);
   assert.equal((quizSrc.match(/createAdminDiagPanel\(/g) || []).length, 1, "единственная точка создания");
+  // панель создаётся до выбора экрана, поэтому видна и на вступлении
+  assert.ok(quizSrc.indexOf("createAdminDiagPanel(") < quizSrc.indexOf("renderStudentIntro();\n  } else"), "создание до экрана вступления");
   assert.match(quizSrc, /export function cleanup\(\) \{\s*destroyDiagPanel\(\);/);
   // роль не меняется, настройки теста и оценки панелью не трогаются
   assert.doesNotMatch(quizSrc, /setUserRole|updateDoc|setDoc/);

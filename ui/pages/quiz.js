@@ -55,11 +55,14 @@ let unloadHandler = null;
 let flushSave = null;
 // Диагностическая панель администратора (создаётся только для роли admin).
 let diagPanel = null;
+// Данные открытой попытки для панели; null, пока открыт экран вступления.
+let diagRunner = null;
 let restoreFailed = false;
 
 function destroyDiagPanel() {
   try { diagPanel?.destroy(); } catch (_) {}
   diagPanel = null;
+  diagRunner = null;
 }
 
 export function cleanup() {
@@ -419,6 +422,26 @@ export default async function QuizPage() {
     return page;
   }
 
+  // Диагностическая панель администратора: кнопка видна на любом экране теста
+  // (вступление и прохождение). Для остальных ролей и в пробном режиме её нет.
+  destroyDiagPanel();
+  if (canUseAdminDiagnostics({ profile, guest, learner })) {
+    diagPanel = createAdminDiagPanel({
+      getInput: () => (diagRunner ? diagRunner.input() : {
+        questions,
+        answers: {},
+        currentIndex: 0,
+        startedMs: null,
+        testId: test.id,
+        attemptId: "",
+        save: { kind: "idle", text: "—" },
+        errors: {}
+      }),
+      onChange: () => diagRunner?.apply()
+    });
+    page.append(diagPanel.root);
+  }
+
   if (learner) {
     renderStudentIntro();
   } else {
@@ -611,7 +634,7 @@ export default async function QuizPage() {
   // ---------- Ученик ----------
 
   function renderStudentIntro() {
-    destroyDiagPanel();
+    diagRunner = null;
     content.textContent = "";
     content.append(statsGrid());
     const instructions = instructionsPanel();
@@ -924,9 +947,7 @@ export default async function QuizPage() {
 
     content.append(runner);
 
-    // Диагностика администратора: только роль admin в собственной попытке.
-    // У остальных панели нет в DOM, ключи ответов ей не передаются.
-    destroyDiagPanel();
+    // Панель создана на уровне страницы (см. QuizPage); здесь только даём ей данные попытки.
     const diagState = { save: { kind: "idle", text: "—" }, errors: { load: attemptsError, save: null, restore: restoreError } };
     const diagInput = () => {
       const qi = order.questions[current.index];
@@ -952,10 +973,7 @@ export default async function QuizPage() {
       applyQuestionDiagnostics(questionBox, { question: questions[qi], selection, flags });
       diagPanel.refresh();
     };
-    if (canUseAdminDiagnostics({ profile, trial, guest, learner })) {
-      diagPanel = createAdminDiagPanel({ getInput: diagInput, onChange: () => applyDiagnostics() });
-      page.append(diagPanel.root);
-    }
+    diagRunner = { input: diagInput, apply: applyDiagnostics };
 
     submitting = false;
     let autoSubmitTriggered = false;
