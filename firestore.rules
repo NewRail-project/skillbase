@@ -1101,12 +1101,14 @@ function isGuest() {
         allow create: if (hasProfile()
           && request.auth.uid == playerId
           && request.resource.data.keys().hasOnly(
-            ["uid", "playerId", "name", "observer", "role", "joinedAt", "updatedAt"]
+            ["uid", "playerId", "name", "observer", "role", "isAdminPlayer", "joinedAt", "updatedAt"]
           )
           && request.resource.data.uid == playerId
           && request.resource.data.playerId == request.auth.uid
           && request.resource.data.observer is bool
           && validRole()
+          && (!("isAdminPlayer" in request.resource.data)
+            || (role() == "admin" && request.resource.data.isAdminPlayer == true))
           && roomDoc().status == "active"
           && roomDoc().get("registrationOpen", true) == true
           && roomDoc().get("playersCount", 0) < roomDoc().get("maxPlayers", 100)
@@ -1119,6 +1121,7 @@ function isGuest() {
               )
               && (
                 !isStaff()
+                || role() == "admin"
                 || request.resource.data.observer == true
                 || roomDoc().get("allowObservers", false) == true
               )

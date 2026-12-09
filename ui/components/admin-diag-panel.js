@@ -39,6 +39,40 @@ function formatClock(ms) {
 
 const yesNo = (value) => value === null ? "не применимо" : (value ? "есть" : "нет");
 
+// Состояние хода текущего раунда Battle: режимы команд, голоса, факт ответа.
+function formatBattleTurn(b) {
+  const parts = [];
+  const modes = b.modes || {};
+  for (const team of Object.keys(modes)) {
+    const mode = modes[team];
+    const voted = b.voted?.[team];
+    const done = b.closedAt?.[team] != null;
+    const label = mode === "self" ? "отвечающий сам"
+      : mode === "vote" ? "голосование"
+      : typeof mode === "string" && mode ? mode : "—";
+    let text = `${team}: ${label}`;
+    if (mode === "vote" && voted) text += ` ${voted.voted ?? 0}/${voted.total ?? 0}`;
+    if (done) text += " ✓";
+    parts.push(text);
+  }
+  return parts.join(" · ");
+}
+
+// Собственные действия администратора в Battle: голос, решение капитана.
+function formatBattleOwn(own) {
+  if (!own) return "";
+  if (own.error) return "ошибка чтения";
+  if (own.vote) return `голос: ${own.vote.length} вар.`;
+  const d = own.decision;
+  if (d) {
+    if (d.mode === "self") return "решение: ответ отправлен";
+    if (d.mode === "vote") return "решение: голосование открыто";
+    if (d.pick != null) return "решение: вариант в споре";
+    return "решение отправлено";
+  }
+  return "";
+}
+
 // ---------- Подсказки внутри вопроса ----------
 
 // Снимает все диагностические пометки: заметки и классы вариантов.
@@ -201,6 +235,48 @@ export function createAdminDiagPanel({ getInput, onChange } = {}) {
     h("h3", {}, "Диагностика"), techList);
   techBlock.hidden = true;
 
+  // Live статистика.
+  const live = {};
+  const liveRows = [
+    ["roomId", "ID комнаты"],
+    ["stage", "Этап"],
+    ["phase", "Фаза"],
+    ["conn", "Связь"],
+    ["load", "Загрузка"],
+    ["save", "Сохранение"]
+  ];
+  const liveList = h("dl", { class: "adiag-list adiag-live-list" });
+  liveRows.forEach(([name, label]) => {
+    live[name] = h("dd", { "data-adiag-field": name }, "—");
+    liveList.append(h("dt", {}, label), live[name]);
+  });
+  const liveBlock = h("section", { class: "adiag-block adiag-live", "aria-label": "Статистика Live" },
+    h("h3", {}, "Live"), liveList);
+  liveBlock.hidden = true;
+
+  // Battle диагностика.
+  const battle = {};
+  const battleRows = [
+    ["round", "Раунд"],
+    ["phase", "Фаза"],
+    ["status", "Статус"],
+    ["teams", "Команды"],
+    ["captains", "Отвечающие"],
+    ["turn", "Ход"],
+    ["own", "Мои действия"],
+    ["scores", "Счёт"],
+    ["transition", "Переход"],
+    ["error", "Ошибка"]
+  ];
+  const battleList = h("dl", { class: "adiag-list adiag-battle-list" });
+  battleRows.forEach(([name, label]) => {
+    battle[name] = h("dd", { "data-adiag-field": name }, "—");
+    battleList.append(h("dt", {}, label), battle[name]);
+  });
+  const battleBlock = h("section", { class: "adiag-block adiag-battle", "aria-label": "Диагностика Battle" },
+    h("h3", {}, "Battle"), battleList);
+  battleBlock.hidden = true;
+
   const panel = h("section", {
     class: "adiag-panel",
     id: "adiag-panel",
@@ -211,6 +287,8 @@ export function createAdminDiagPanel({ getInput, onChange } = {}) {
     toggles,
     h("section", { class: "adiag-block", "aria-label": "Динамика попытки" },
       h("h3", {}, "Динамика"), dynList, progressTrack),
+    liveBlock,
+    battleBlock,
     techBlock
   );
   panel.hidden = true;
@@ -270,6 +348,38 @@ export function createAdminDiagPanel({ getInput, onChange } = {}) {
       tech.restoreError.textContent = diag.restoreError || "нет";
       tech.testId.textContent = diag.testId || "—";
       tech.attemptId.textContent = diag.attemptId || "—";
+    }
+
+    liveBlock.hidden = !input.live;
+    if (input.live) {
+      const l = input.live;
+      live.roomId.textContent = l.roomId || "—";
+      live.stage.textContent = l.stage || "—";
+      live.phase.textContent = l.phase || "—";
+      live.conn.textContent = l.connection || "—";
+      live.load.textContent = Object.entries(l.loading || {})
+        .map(([k, v]) => `${k}:${v ? "ok" : "..."}`).join(" ") || "—";
+      live.save.textContent = input.save?.text || "—";
+    }
+
+    battleBlock.hidden = !input.battle;
+    if (input.battle) {
+      const b = input.battle;
+      battle.round.textContent = b.roundIndex != null
+        ? `${b.roundIndex + 1} из ${b.totalRounds || "—"}`
+        : "—";
+      battle.phase.textContent = b.phase || "—";
+      battle.status.textContent = b.status || "—";
+      battle.teams.textContent = b.teamNames
+        ? `${b.teamNames.a} (${b.teamSizes?.a ?? "—"}) · ${b.teamNames.b} (${b.teamSizes?.b ?? "—"})`
+        : "—";
+      battle.captains.textContent = b.captains ? `${b.captains.a} · ${b.captains.b}` : "—";
+      battle.turn.textContent = formatBattleTurn(b) || "—";
+      battle.own.textContent = formatBattleOwn(b.own) || "—";
+      battle.scores.textContent = Object.entries(b.scores || {})
+        .map(([k, v]) => `${k}:${v}`).join(" ") || "—";
+      battle.transition.textContent = b.transition || "—";
+      battle.error.textContent = b.error || "—";
     }
   }
 

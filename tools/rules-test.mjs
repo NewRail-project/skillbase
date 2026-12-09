@@ -4556,6 +4556,129 @@ function testCases() {
             ]
         },
         {
+            name: "Комнаты: админ создаёт players без isAdminPlayer в активной комнате своей org",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/rooms/r1/players/admin1`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "admin1", playerId: "admin1",
+                        name: "Admin User", observer: false, role: "player",
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                ...roomMocks("3")
+            ]
+        },
+        {
+            name: "Комнаты: админ создаёт players с isAdminPlayer: true",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/rooms/r1/players/admin1`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "admin1", playerId: "admin1",
+                        name: "Admin User", observer: false, role: "player",
+                        isAdminPlayer: true,
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                ...roomMocks("3")
+            ]
+        },
+        {
+            name: "Комнаты: админ создаёт players с isAdminPlayer: false — отказ",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/rooms/r1/players/admin1`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "admin1", playerId: "admin1",
+                        name: "Admin User", observer: false, role: "player",
+                        isAdminPlayer: false,
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                ...roomMocks("3")
+            ]
+        },
+        {
+            name: "Комнаты: студент создаёт players с isAdminPlayer: true — отказ",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "student3" },
+                path: `${DB}/rooms/r1/players/student3`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "student3", playerId: "student3",
+                        name: "Student User", observer: false, role: "player",
+                        isAdminPlayer: true,
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("student3", "student"),
+                ...roomMocks("3")
+            ]
+        },
+        {
+            name: "Комнаты: преподаватель-не-ведущий не входит участником (observer false, role player)",
+            expectation: "DENY",
+            request: {
+                auth: { uid: "teacher2" },
+                path: `${DB}/rooms/r1/players/teacher2`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "teacher2", playerId: "teacher2",
+                        name: "Test User", observer: false, role: "player",
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("teacher2", "teacher"),
+                ...roomMocks("3")
+            ]
+        },
+        {
+            name: "Комнаты: админ входит наблюдателем (observer true, role observer)",
+            expectation: "ALLOW",
+            request: {
+                auth: { uid: "admin1" },
+                path: `${DB}/rooms/r1/players/admin1`,
+                method: "create",
+                resource: {
+                    data: {
+                        uid: "admin1", playerId: "admin1",
+                        name: "Admin User", observer: true, role: "observer",
+                        joinedAt: ISO, updatedAt: ISO
+                    }
+                }
+            },
+            functionMocks: [
+                ...profileMocks("admin1", "admin"),
+                ...roomMocks("3")
+            ]
+        },
+        {
             name: "Комнаты: ведущий не меняет hostId (playersCount обновляется)",
             expectation: "ALLOW",
             request: {

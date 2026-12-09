@@ -339,7 +339,8 @@ export async function joinRoom(code, { displayName, role, observer = false, prof
   const requested = resolveRequestedRole({
     requested: role || (observer ? ROLE_OBSERVER : ROLE_PLAYER),
     isStaffUser: isStaff(),
-    isHost: room.hostId === uid
+    isHost: room.hostId === uid,
+    isAdminUser: profile?.role === "admin"
   });
 
   // Свой документ читать можно (правила: request.auth.uid == playerId).
@@ -371,7 +372,8 @@ export async function joinRoom(code, { displayName, role, observer = false, prof
     playerId: uid,
     name,
     observer: effectiveObserver,
-    role: effectiveObserver ? ROLE_OBSERVER : ROLE_PLAYER
+    role: effectiveObserver ? ROLE_OBSERVER : ROLE_PLAYER,
+    isAdminPlayer: profile?.role === "admin"
   });
   await setDoc(
     playerRef,

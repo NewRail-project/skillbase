@@ -250,7 +250,10 @@ export default async function JoinPage() {
         if (!found) { setMessage("Комната с таким кодом не найдена."); return; }
         if (found.status !== "active") { setMessage("Комната уже закрыта."); return; }
         const effective = resolveRequestedRole({
-          requested: role, isStaffUser: isStaff(), isHost: found.hostId === State.user.uid
+          requested: role,
+          isStaffUser: isStaff(),
+          isHost: found.hostId === State.user.uid,
+          isAdminUser: State.profile?.role === "admin"
         });
         if (!isRegistrationOpen(found)) {
           // Вернувшийся участник входит и при закрытой регистрации

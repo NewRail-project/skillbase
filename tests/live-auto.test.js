@@ -166,6 +166,7 @@ test("роли: roleOfPlayer читает role, затем observer", () => {
 
 test("роли: преподаватель-не-ведущий входит только наблюдателем", () => {
   assert.equal(resolveRequestedRole({ requested: "player", isStaffUser: true, isHost: false }), "observer");
+  assert.equal(resolveRequestedRole({ requested: "player", isStaffUser: true, isHost: false, isAdminUser: true }), "player");
   assert.equal(resolveRequestedRole({ requested: "player", isStaffUser: true, isHost: true }), "player");
   assert.equal(resolveRequestedRole({ requested: "observer" }), "observer");
   assert.equal(resolveRequestedRole({ requested: "что-то" }), "player");

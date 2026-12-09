@@ -64,6 +64,9 @@ import { hasMaterial } from "../../core/materials.js";
 import { themedQrOptions, qrPalette } from "../../shared/qr-theme.js";
 import { subscribeTheme, subscribeSkin } from "../../shared/theme.js";
 import { t as tr, lt } from "../../core/i18n.js";
+import { canUseAdminDiagnostics, safeErrorLabel } from "../../core/admin-diagnostics.js";
+import { createAdminDiagPanel, applyQuestionDiagnostics, clearQuestionDiagnostics } from "../components/admin-diag-panel.js";
+import { isAdmin } from "../../core/auth.js";
 import { buildLiveReport } from "../../core/live-report.js";
 import { gradeRoster, journalRows } from "../../core/pair-grade.js";
 import { gradesForSegments } from "../../core/separate-grades.js";
@@ -73,7 +76,7 @@ import {
 } from "../components/live-report.js";
 import { getSubject, getTopic } from "../../core/subjects.js";
 import { buildBattlePrep } from "../../ui/components/battle-prep.js";
-import { launchBattle } from "../../core/battle.js";
+import { subscribeBattle, getOwnBattleState, launchBattle } from "../../core/battle.js";
 import { listMyTests } from "../../core/editor.js";
 import { mountBattle, disposeBattle } from "./battle-room.js";
 import { lessonOverride, lessonShell, disposeLesson, setLessonPlayersGetter } from "./lesson-room.js";
@@ -81,7 +84,8 @@ import { createTopBoard } from "../components/top-board.js";
 import { createBattleTimer } from "../components/battle-timer.js";
 import { topTimerState } from "../../core/top-timer.js";
 import { loadBattleSet } from "../../core/battle-set-store.js";
-import { sanitizeDistribution, sanitizeTeamName, DEFAULT_TEAM_NAMES } from "../../core/battle-logic.js";
+import { sanitizeDistribution, sanitizeTeamName, DEFAULT_TEAM_NAMES, teamNamesOf } from "../../core/battle-logic.js";
+import { STAGE_LABEL } from "../../core/lesson-plan.js";
 import { shouldReloadTest, reloadOutcome, reinforcementActive, showsBattle } from "../../core/test-reload.js";
 import {
   duelBankForPlace, extraQuestionsForBattle, mainQuestionsForLaunch, isPreparedQid, countMain, countForPlace, PLACES
@@ -117,6 +121,27 @@ let lastStepKey = null;   // «шаг» комнаты: смена вопрос�
 let lastBoardSig = null;
 let lastReactionSig = null;
 let journalOpen = false;     // раскрыт ли журнал пары (переживает перерисовку вида)
+// Диагностическая панель администратора (создаётся только для роли admin).
+let diagPanel = null;
+let diagRunner = null;
+let battleUnsub = null;
+let battleState = null;
+let battleOwn = null;
+let battleOwnRound = null;
+let battleError = null;
+
+function destroyDiagPanel() {
+  try { diagPanel?.destroy(); } catch (_) {}
+  if (battleUnsub) { try { battleUnsub(); } catch (_) {} }
+  diagPanel = null;
+  diagRunner = null;
+  battleUnsub = null;
+  battleState = null;
+  battleOwn = null;
+  battleOwnRound = null;
+  battleError = null;
+}
+
 let liveTrainNode = null;   // паровоз живёт между перерисовками: движение плавное
 let topBoard = null;      // полный ТОП режима просмотра: живёт между перерисовками вида
 let topTimer = null;      // таймер вопроса на экране ТОПа — общий компонент таймера Battle
@@ -171,6 +196,7 @@ const shownErrors = new Set();
 let qrThemeOff = null;
 let qrSkinOff = null;
 function reset() {
+  destroyDiagPanel();
   disposeBattle();
   disposeLesson();
   unsubs.forEach(fn => { try { fn(); } catch (e) { /* уже отписаны */ } });
@@ -260,6 +286,7 @@ function reset() {
     duels: null,           // rooms/{code}/duels/final — состояние дуэлей за места
     offsetMs: 0,           // смещение часов устройства до сервера
     clockReady: false,
+    saveState: null,
     blitz: { a: null, b: null }, // раздельный режим: данные blitz/{teamId}
     blitzReveals: { a: {}, b: {} }, // раздельный режим: раскрываемые вопросы
     teamQuestions: { a: [], b: [] } // раздельный режим: вопросы команд
@@ -350,7 +377,7 @@ async function reloadTestForRoom() {
       // берут из local.teamQuestions по команде.
       local.test = { id: tid, questions: r === "player" ? (local.teamQuestions[myTeam] || []) : questionsA };
 
-      if (r === "host") {
+      if (r === "host" || isAdmin()) {
         // Ключи раздельного формата лежат в том же закрытом testKeys,
         // но в виде { teamSets: { a, b } } — общий набор ключей не подходит.
         const keys = await loadKeys(tid);
@@ -371,7 +398,8 @@ async function reloadTestForRoom() {
 
   testReloadBusy = true;
   const wasHost = role() === "host";
-  if (wasHost) local.keysReady = false;
+  const wasAdmin = isAdmin();
+  if (wasHost || wasAdmin) local.keysReady = false;
   let ok = false;
   try {
     const [testDoc, keys] = await Promise.all([
@@ -379,7 +407,7 @@ async function reloadTestForRoom() {
         console.error("Тест комнаты:", err);
         return null;
       }),
-      wasHost ? loadKeys(tid).catch(() => null) : Promise.resolve(true)
+      (wasHost || wasAdmin) ? loadKeys(tid).catch(() => null) : Promise.resolve(true)
     ]);
     if (local.room?.testId !== tid) return; // гонка: комната уже перешла на другой тест
     const outcome = reloadOutcome({ isHost: wasHost, testDoc, keys: wasHost ? keys : true });
@@ -387,6 +415,11 @@ async function reloadTestForRoom() {
       local.test = outcome.test;
       if (wasHost) {
         local.keys = outcome.keys;
+        local.keysReady = true;
+      } else if (wasAdmin) {
+        // Ключи админа — диагностика: их отсутствие не должно блокировать
+        // обновление теста участника.
+        if (keys) local.keys = keys;
         local.keysReady = true;
       }
       loadedTestId = tid;
@@ -409,6 +442,7 @@ function stopInterval(timer) {
 // перезагрузка страницы комнату не закрывают: при перезагрузке cleanup не
 // вызывается, а присутствие ведущего подтверждает hostSeenAt.
 export function cleanup() {
+  destroyDiagPanel();
   const current = local;
   if (hostBeat) { stopInterval(hostBeat); hostBeat = null; }
   if (current && current.isHost && current.code && current.room?.status === "active") {
@@ -636,6 +670,146 @@ function signature() {
   }) + `|duel=${duelViewSig()}|mode=${room?.mode ?? ""}|testId=${room?.testId ?? ""}`;
 }
 
+function buildLiveDiagInput() {
+  const room = local.room;
+  const li = liveInfo();
+  const me = myPlayer();
+  const uid = State.user?.uid;
+  const team = separateMode() ? (teamIdOf(uid) || "a") : null;
+  const count = Number(room?.questionCount) || (local.test?.questions?.length || 0);
+  const position = Number(li.position);
+  const keysByPos = local.keys ? keysByPosition(local.keys, room, team) : [];
+
+  // Вопросы, ключи и ответы сводятся к позиционному порядку: идентификатор
+  // ответа в Live — номер позиции вопроса (см. liveInfo().qid), а вычисление
+  // динамики (computeDynamics) ждёт индексы в пределах списка questions.
+  const questions = [];
+  for (let p = 0; p < count; p++) {
+    const q = questionFor(p, team);
+    questions.push(q ? (keysByPos[p] ? { ...q, ...keysByPos[p] } : q) : {});
+  }
+  const answers = {};
+  for (const [qid, value] of Object.entries(me?.answers || {})) {
+    // Идентификатор ответа в Live — строковый номер позиции вопроса
+    // (см. liveInfo().qid); ключи другого вида в диагностике не участвуют.
+    const p = Number(qid);
+    if (Number.isInteger(p) && p >= 0 && p < count && String(p) === qid) {
+      answers[String(p)] = value;
+    }
+  }
+
+  const curQ = position >= 0 ? questionFor(position, team) : null;
+  const curKey = position >= 0 ? keysByPos[position] : null;
+  const currentQuestion = curQ ? { ...curQ, ...(curKey || {}) } : null;
+  const stage = room?.lesson?.stage;
+
+  return {
+    questions,
+    answers,
+    currentIndex: position >= 0 ? position : 0,
+    currentQuestion,
+    startedMs: li.qid ? (qStartsMs(room)[li.qid] || null) : null,
+    testId: room?.testId,
+    attemptId: uid || "",
+    save: local.saveState || { kind: "idle", text: "—" },
+    errors: {
+      load: local.errors.room || local.errors.players || null,
+      save: local.saveState?.kind === "error" ? local.saveState : null,
+      restore: null
+    },
+    live: {
+      roomId: local.code,
+      stage: stage ? (STAGE_LABEL[stage] || stage) : null,
+      phase: li.phase,
+      position: position >= 0 ? position + 1 : 0,
+      total: count,
+      answered: Object.keys(answers).length,
+      connection: connState(),
+      loading: {
+        test: Boolean(local.test),
+        keys: Boolean(local.keys),
+        players: local.playersLoaded,
+        room: local.roomLoaded
+      }
+    },
+    battle: buildBattleDiagInput()
+  };
+}
+
+// Диагностика Battle из публичного документа rooms/{code}/battle/state.
+// Только чтение: ничего не пишет и не влияет на ход игры.
+function buildBattleDiagInput() {
+  const b = battleState;
+  if (!b) return null;
+  let names = { a: DEFAULT_TEAM_NAMES.a, b: DEFAULT_TEAM_NAMES.b };
+  try { names = teamNamesOf(b.settings || {}) || names; } catch (_) { /* fallback */ }
+  const nameOf = (id) => id
+    ? (local.players.find((p) => p.uid === id)?.name || String(id).slice(0, 8))
+    : "—";
+  const cr = b.currentRound || null;
+  const transition = b.winner
+    ? `победитель: ${names[b.winner] || b.winner}`
+    : b.finishedEarly ? "завершена досрочно"
+    : b.phase === "finished" || b.status === "finished" ? "завершено"
+    : cr ? `открыт раунд ${cr.index + 1}` : "—";
+  return {
+    phase: b.phase || null,
+    status: b.status || null,
+    roundIndex: cr?.index ?? null,
+    totalRounds: Math.max((b.rounds || []).length, (cr?.index ?? -1) + 1),
+    scores: b.scores || null,
+    teamNames: names,
+    teamSizes: { a: (b.teams?.a || []).length, b: (b.teams?.b || []).length },
+    captains: { a: nameOf(b.captains?.a), b: nameOf(b.captains?.b) },
+    modes: cr?.modes || null,
+    voted: cr?.voted || null,
+    closedAt: cr?.closedAt || null,
+    own: battleOwn,
+    transition,
+    error: battleError
+  };
+}
+
+// Подписка панели на документ Battle: одна на панель, при смене режима
+// комнаты переподключается. Диагностика только читает состояние.
+function syncBattleDiag() {
+  if (!diagPanel) return;
+  const want = showsBattle(local.room);
+  if (want && !battleUnsub) {
+    battleUnsub = subscribeBattle(local.code, (data) => {
+      battleState = data;
+      battleError = null;
+      const roundId = data?.currentRound?.index;
+      if (roundId == null) {
+        battleOwn = null;
+        battleOwnRound = null;
+      } else {
+        if (battleOwnRound !== roundId) {
+          // Свои действия прошлого раунда не показываем как текущие.
+          battleOwnRound = roundId;
+          battleOwn = null;
+        }
+        getOwnBattleState(local.code, roundId)
+          .then((s) => { battleOwn = s; diagPanel?.refresh(); })
+          .catch(() => {
+            battleOwn = { vote: null, decision: null, error: true };
+            diagPanel?.refresh();
+          });
+      }
+      diagPanel?.refresh();
+    }, (err) => {
+      battleError = safeErrorLabel(err);
+      diagPanel?.refresh();
+    });
+  } else if (!want && battleUnsub) {
+    try { battleUnsub(); } catch (_) {}
+    battleUnsub = null;
+    battleState = null;
+    battleOwn = null;
+    battleError = null;
+  }
+}
+
 // Подпись дуэлей для пересборки вида: ведущий реагирует на весь документ,
 // участник — на свою группу и на факт полного разрешения ничьих.
 function duelViewSig() {
@@ -829,6 +1003,38 @@ export default async function RoomPage() {
   applyReveals();
   local.receivedMs = Date.now();
 
+  destroyDiagPanel();
+  if (canUseAdminDiagnostics({ profile: State.profile, guest: false, learner: true })) {
+    diagPanel = createAdminDiagPanel({
+      getInput: buildLiveDiagInput,
+      onChange: () => diagRunner?.apply()
+    });
+    page.append(diagPanel.root);
+    diagRunner = {
+      input: buildLiveDiagInput,
+      apply: () => {
+        const flags = diagPanel?.getFlags();
+        if (!flags) return;
+        const qBox = page.querySelector(".room-question.panel");
+        const box = qBox?.querySelector(".options") || qBox?.querySelector(".panel-body");
+        if (!box) return;
+        const li = liveInfo();
+        const me = myPlayer();
+        const question = questionFor(li.position);
+        if (!question) return;
+
+        const team = teamIdOf(State.user?.uid) || "a";
+        const keysByPos = keysByPosition(local.keys, local.room, separateMode() ? team : null);
+        const key = li.qid !== "" ? keysByPos[li.position] : null;
+        const mergedQuestion = { ...question, ...(key || {}) };
+        const selection = me?.answers?.[li.qid];
+
+        applyQuestionDiagnostics(box, { question: mergedQuestion, selection, flags });
+      }
+    };
+    syncBattleDiag();
+  }
+
   const isHost = isStaff() && probeResult.hostId === State.user?.uid;
   local.isHost = isHost;
   if (isHost && probeResult.status === "active") {
@@ -846,7 +1052,7 @@ export default async function RoomPage() {
         console.error("Тест комнаты:", err);
         return null;
       }),
-      isHost ? loadKeys(probeResult.testId) : Promise.resolve(null),
+      (isHost || isAdmin()) ? loadKeys(probeResult.testId) : Promise.resolve(null),
       // Материал читает участник с профилем; гостю правила его не отдают.
       isHost || State.user?.isAnonymous
         ? Promise.resolve(false)
@@ -1341,6 +1547,8 @@ function scheduleRender(page) {
   updateReactionBar();
   showFloats();
   ensureTickTimer();
+  syncBattleDiag();
+  diagPanel?.refresh();
 }
 
 let lastStatusText = "";
@@ -1443,6 +1651,8 @@ function renderPage(page) {
   playFlip(next, oldTops);
   updateLeaderboard();
   updateLiveTexts();
+  diagPanel?.refresh();
+  diagRunner?.apply();
 }
 
 // Снапшоты → события (звуки, вибрация, вспышки) → реакция на статусы.
@@ -3100,6 +3310,45 @@ function answerForm(question, questionId) {
       await submitAnswer(room, questionId, Number(checked.value), message, submitBtn, box);
     });
   }
+
+  if (canUseAdminDiagnostics({ profile: State.profile, guest: false, learner: true }) && diagPanel) {
+    const flags = diagPanel.getFlags();
+    const team = teamIdOf(State.user?.uid) || "a";
+    const keysByPos = keysByPosition(local.keys, local.room, separateMode() ? team : null);
+    const key = keysByPos[liveInfo().position];
+    const mergedQuestion = { ...question, ...(key || {}) };
+    const me = myPlayer();
+    const selection = me?.answers?.[questionId];
+
+    wrap.addEventListener("change", () => {
+      let currentSel = null;
+      if (question.type === "short") {
+        const inp = wrap.querySelector("input[type=text]");
+        currentSel = inp ? inp.value.trim() : "";
+      } else if (question.type === "multiple") {
+        const cbs = Array.from(wrap.querySelectorAll("input[type=checkbox]"));
+        currentSel = cbs.filter(c => c.checked).map(c => Number(c.value));
+      } else {
+        const rbs = Array.from(wrap.querySelectorAll("input[type=radio]"));
+        const checked = rbs.find(r => r.checked);
+        currentSel = checked ? Number(checked.value) : null;
+      }
+      applyQuestionDiagnostics(wrap.querySelector(".options") || wrap.querySelector(".panel-body"), {
+        question: mergedQuestion,
+        selection: currentSel,
+        flags: diagPanel.getFlags()
+      });
+    });
+
+    setTimeout(() => {
+      applyQuestionDiagnostics(wrap.querySelector(".options") || wrap.querySelector(".panel-body"), {
+        question: mergedQuestion,
+        selection,
+        flags
+      });
+    }, 0);
+  }
+
   return wrap;
 }
 
@@ -3107,8 +3356,11 @@ async function submitAnswer(room, questionId, value, message, submitBtn, focusEl
   message.textContent = "";
   message.className = "form-hint";
   submitBtn.disabled = true;
+  local.saveState = { kind: "saving", text: "Сохраняем ответ...", at: Date.now() };
+  diagPanel?.refresh();
   try {
     await saveAnswer(local.code, questionId, value);
+    local.saveState = { kind: "saved", text: "Ответ сохранён", at: Date.now() };
     // Снапшот players придёт сам; но перерисуем сразу, чтобы заблокировать
     // повторную отправку, даже если сеть туго тянет подписку.
     const me = myPlayer();
@@ -3122,6 +3374,7 @@ async function submitAnswer(room, questionId, value, message, submitBtn, focusEl
     scheduleRender(null);
   } catch (err) {
     console.error("Не удалось отправить ответ:", err);
+    local.saveState = { kind: "error", text: "Ошибка сохранения", at: Date.now() };
     message.textContent = err?.code === "permission-denied"
       ? (isAutoRoom(local.room)
         ? "Ответ не принят: время на вопрос вышло или вы уже отвечали."

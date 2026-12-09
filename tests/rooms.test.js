@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   generateRoomCode, normalizeRoomCode, isValidRoomCode,
   questionTimeMs, roomSignature, answeredCount,
@@ -297,4 +298,28 @@ test('buildJoinUrl: разные комнаты — разные ссылки', 
 test('buildJoinUrl: недопустимый код даёт пустую ссылку', () => {
   assert.equal(buildJoinUrl('ABC0I1', SITE), '');
   assert.equal(buildJoinUrl('', SITE), '');
+});
+
+// Администратор-участник: флаг isAdminPlayer ставится только при создании
+// документа и только не-наблюдателю (повторный вход поле не дописывает).
+test('joinPlayerFields: isAdminPlayer=true только при создании и не для observer', () => {
+  const createdAdmin = joinPlayerFields(null, { name: 'Админ Админов', observer: false, isAdminPlayer: true });
+  assert.equal(createdAdmin.isAdminPlayer, true);
+
+  const createdAdminObserver = joinPlayerFields(null, { name: 'Админ Админов', observer: true, isAdminPlayer: true });
+  assert.equal('isAdminPlayer' in createdAdminObserver, false);
+
+  const existing = { uid: 'u1', playerId: 'u1', name: 'Админ Админов', observer: false };
+  const rejoined = joinPlayerFields(existing, { name: 'Админ Админов', observer: false, isAdminPlayer: true });
+  assert.equal('isAdminPlayer' in rejoined, false);
+});
+
+// joinRoom подключает существующий механизм isAdminUser/isAdminPlayer:
+// админ входит участником, а не наблюдателем, и получает флаг скрытия.
+test('joinRoom и join.js передают isAdminUser и isAdminPlayer', () => {
+  const roomsCode = fs.readFileSync(new URL('../core/rooms.js', import.meta.url), 'utf8');
+  const joinCode = fs.readFileSync(new URL('../ui/pages/join.js', import.meta.url), 'utf8');
+  assert.match(roomsCode, /isAdminUser: profile\?\.role === "admin"/);
+  assert.match(roomsCode, /isAdminPlayer: profile\?\.role === "admin"/);
+  assert.match(joinCode, /isAdminUser: State\.profile\?\.role === "admin"/);
 });
