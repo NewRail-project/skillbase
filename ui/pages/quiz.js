@@ -20,6 +20,8 @@ import { saveReturnTo } from "../../shared/return-to.js";
 import { icons } from "../../shared/icons.js";
 import { toast } from "../components/toast.js";
 import { t as tr, lt } from "../../core/i18n.js";
+import { canUseAdminDiagnostics } from "../../core/admin-diagnostics.js";
+import { createAdminDiagPanel, applyQuestionDiagnostics } from "../components/admin-diag-panel.js";
 
 // Флаг свежей гостевой попытки (#guest ставит, quiz снимает).
 const AUTO_RESUME_KEY = "sb:quizAutoResume";
@@ -51,8 +53,17 @@ let saveTimer = null;
 let questionTimerId = null; // таймер отдельного вопроса
 let unloadHandler = null;
 let flushSave = null;
+// Диагностическая панель администратора (создаётся только для роли admin).
+let diagPanel = null;
+let restoreFailed = false;
+
+function destroyDiagPanel() {
+  try { diagPanel?.destroy(); } catch (_) {}
+  diagPanel = null;
+}
 
 export function cleanup() {
+  destroyDiagPanel();
   try { flushSave?.(); } catch (_) {}
   if (timerId) clearInterval(timerId);
   if (saveTimer) clearTimeout(saveTimer);
@@ -121,6 +132,7 @@ function readLocal(attemptId) {
     const raw = localStorage.getItem(localKey(attemptId));
     return raw ? JSON.parse(raw) : null;
   } catch (_) {
+    restoreFailed = true;
     return null;
   }
 }
@@ -599,6 +611,7 @@ export default async function QuizPage() {
   // ---------- Ученик ----------
 
   function renderStudentIntro() {
+    destroyDiagPanel();
     content.textContent = "";
     content.append(statsGrid());
     const instructions = instructionsPanel();
@@ -842,7 +855,9 @@ export default async function QuizPage() {
       : {};
     // Пробная попытка существует только в памяти: ни localStorage, ни
     // Firestore — перезагрузка страницы просто начинает пробный тест заново.
+    restoreFailed = false;
     const local = trial ? null : readLocal(attempt.id);
+    const restoreError = restoreFailed ? { code: "restore" } : null;
 
     const current = {
       attempt,
@@ -909,6 +924,39 @@ export default async function QuizPage() {
 
     content.append(runner);
 
+    // Диагностика администратора: только роль admin в собственной попытке.
+    // У остальных панели нет в DOM, ключи ответов ей не передаются.
+    destroyDiagPanel();
+    const diagState = { save: { kind: "idle", text: "—" }, errors: { load: attemptsError, save: null, restore: restoreError } };
+    const diagInput = () => {
+      const qi = order.questions[current.index];
+      return {
+        questions,
+        answers: current.answers,
+        currentIndex: current.index,
+        currentQuestion: questions[qi],
+        startedMs: current.startedAt,
+        testId: test.id,
+        attemptId: current.attempt.id,
+        save: diagState.save,
+        errors: diagState.errors
+      };
+    };
+    const diagFlags = () => diagPanel ? diagPanel.getFlags() : null;
+    const applyDiagnostics = () => {
+      const flags = diagFlags();
+      if (!flags) return;
+      const qi = order.questions[current.index];
+      const key = String(qi);
+      const selection = current.answers[key] !== undefined ? current.answers[key] : draftAnswers[key];
+      applyQuestionDiagnostics(questionBox, { question: questions[qi], selection, flags });
+      diagPanel.refresh();
+    };
+    if (canUseAdminDiagnostics({ profile, trial, guest, learner })) {
+      diagPanel = createAdminDiagPanel({ getInput: diagInput, onChange: () => applyDiagnostics() });
+      page.append(diagPanel.root);
+    }
+
     submitting = false;
     let autoSubmitTriggered = false;
     let savePromise = Promise.resolve();
@@ -934,6 +982,7 @@ export default async function QuizPage() {
     // по TDZ на проверке в начале функции.
 
     function setSaveState(text, isError) {
+      diagState.save = { kind: isError ? "error" : "info", text };
       saveState.textContent = text;
       saveState.className = isError ? "form-error" : "form-hint";
     }
@@ -952,10 +1001,12 @@ export default async function QuizPage() {
       setSaveState("Сохраняем…");
       savePromise = saveAttemptAnswers(current.attempt.id, snapshot)
         .then(() => {
+          diagState.errors.save = null;
           setSaveState("Ответы сохранены");
         })
         .catch(err => {
           console.error("Не удалось сохранить ответы:", err);
+          diagState.errors.save = err;
           setSaveState("Не удалось сохранить в облако. Ответы сохранены в этом браузере.", true);
         });
       return savePromise;
@@ -1144,6 +1195,7 @@ export default async function QuizPage() {
           (order.options[questionIndex] || []).forEach(optionIndex => {
             const option = options[optionIndex];
             opts.appendChild(h("label", {
+              "data-option": String(optionIndex),
               class: "option" + (selected.has(optionIndex) ? " correct" : ""),
               style: "display:flex;gap:var(--space-2);align-items:center"
             }, option?.text || "—"));
@@ -1168,6 +1220,7 @@ export default async function QuizPage() {
         input.addEventListener("input", () => {
           if (finalPolicy) draftAnswers[key] = input.value;
           else { current.answers[key] = input.value; queueSave(); }
+          applyDiagnostics();
         });
         questionBox.append(h("div", { class: "field", style: "margin-top:var(--space-3)" },
           h("label", {}, "Ваш ответ"), input));
@@ -1194,6 +1247,7 @@ export default async function QuizPage() {
             checked: selected.has(optionIndex)
           });
           const label = h("label", {
+            "data-option": String(optionIndex),
             class: "option" + (selected.has(optionIndex) ? " correct" : ""),
             style: "display:flex;gap:var(--space-2);align-items:center;cursor:pointer"
           }, input, h("span", {}, option.text || "—"));
@@ -1237,6 +1291,7 @@ export default async function QuizPage() {
                 });
               }
             }
+            applyDiagnostics();
           });
 
           optionsBox.appendChild(label);
@@ -1269,6 +1324,7 @@ export default async function QuizPage() {
       nextBtn.disabled = current.index >= questions.length - 1;
       renderPalette();
       setError("");
+      applyDiagnostics();
     }
 
     backBtn.addEventListener("click", () => {
