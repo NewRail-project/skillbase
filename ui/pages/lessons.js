@@ -223,7 +223,7 @@ async function editorPage(id) {
     h("div", { class: "ls-grid" },
       h("div", { class: "ls-field" }, h("label", { for: "ls-battle-name-a" }, "Название команды 1"), battleNameA),
       h("div", { class: "ls-field" }, h("label", { for: "ls-battle-name-b" }, "Название команды 2"), battleNameB)),
-    h("div", { class: "ls-field" }, h("label", { for: "ls-battle-distribution" }, "Распределение команд (после капитанов)"), battleDistribution),
+    h("div", { class: "ls-field" }, h("label", { for: "ls-battle-distribution" }, "Распределение команд (после отвечающих)"), battleDistribution),
     h("label", { class: "ls-stage", for: "ls-battle-noreserve" }, battleNoReserve,
       h("span", {}, h("b", {}, "Без резерва"), h("small", {}, "все участники играют; команды различаются не больше чем на одного"))));
   const errors = h("div", { class: "form-error", role: "alert" });

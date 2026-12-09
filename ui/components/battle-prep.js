@@ -227,7 +227,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
       },
         avatarChip(avatar, label, "bp-avatar"),
         h("span", { class: "bp-name" }, label),
-        cap ? h("span", { class: "bp-role" }, "Капитан") : null);
+        cap ? h("span", { class: "bp-role" }, "Отвечающий") : null);
       overlay.appendChild(ghost);
 
       // Строка в команде скрыта, пока карточка в пути: двойного списка нет.
@@ -305,10 +305,10 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     },
       avatarChip(avatar, label, "bp-avatar"),
       h("span", { class: "bp-name", title: label }, label),
-      cap ? h("span", { class: "bp-role" }, "Капитан") : null,
+      cap ? h("span", { class: "bp-role" }, "Отвечающий") : null,
       cap ? null : h("span", { class: "btn-row bp-actions" },
         ...targets.map(([t, lb]) => h("button", { type: "button", class: "btn secondary small", onclick: () => apply(movePlayer(roster, uid, t)) }, lb)),
-        teamId !== "reserve" ? h("button", { type: "button", class: "btn secondary small", onclick: () => apply(setCaptain(roster, teamId, uid)) }, "Капитан") : null));
+        teamId !== "reserve" ? h("button", { type: "button", class: "btn secondary small", onclick: () => apply(setCaptain(roster, teamId, uid)) }, "Назначить отвечающего") : null));
   }
 
   // Одинаковая карточка для обеих команд: заголовок (название + число
@@ -358,7 +358,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
     const teamNameB = sanitizeTeamName(form.teamNameB, DEFAULT_TEAM_NAMES.b);
     root.replaceChildren(
       h("h2", {}, "Подготовка Командной битвы"),
-      h("p", { class: "muted" }, `Участников: ${players.length}. Капитаны — 1-е и 2-е места Live; остальные — ${distributionHint(form.distribution)}.`),
+      h("p", { class: "muted" }, `Участников: ${players.length}. Отвечающие — 1-е и 2-е места Live; остальные — ${distributionHint(form.distribution)}.`),
       hint ? h("p", { class: "form-hint battle-prep-hint", role: "status" }, hint) : null,
       h("fieldset", { class: "field" },
         h("label", { class: "field" }, "Набор вопросов для битвы",
@@ -402,7 +402,7 @@ export function buildBattlePrep({ players = [], ranking = [], settings = {}, onS
           h("div", { class: "bp-pool-head" },
             h("p", { class: "bp-empty-title" }, "Команды ещё не распределены"),
             h("p", { class: "muted" },
-              "Капитаны — 1-е и 2-е места Live, остальные участники делятся поровну. Нажмите «Распределить команды», чтобы собрать составы.")),
+              "Отвечающие — 1-е и 2-е места Live, остальные участники делятся поровну. Нажмите «Распределить команды», чтобы собрать составы.")),
           h("ul", { class: "bp-pool-list", "aria-label": "Участники до распределения" },
             ...players.map((p) => h("li", { class: "bp-pool-item", "data-uid": p.uid },
               avatarChip(p.avatar, p.displayName, "bp-avatar"),

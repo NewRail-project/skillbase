@@ -98,7 +98,7 @@ export function buildReportView(report, { editable = false, decisions = {}, onDe
       h("td", {}, testCell(p.reinforcement)),
       h("td", {}, testCell(p.final)),
       h("td", {}, p.dynamics?.available ? `${p.dynamics.delta > 0 ? "+" : ""}${fmt(p.dynamics.delta)} п.п. — ${p.dynamics.label}` : p.dynamics?.label || "—"),
-      h("td", {}, p.battle?.available ? `${names[p.battle.teamId] || "—"} · оценка ${fmt(p.battle.grade)}${p.battle.isCaptain ? " · капитан" : ""}` : (p.battle?.reason || "—")),
+      h("td", {}, p.battle?.available ? `${names[p.battle.teamId] || "—"} · оценка ${fmt(p.battle.grade)}${p.battle.isCaptain ? " · отвечающий" : ""}` : (p.battle?.reason || "—")),
       h("td", {}, p.practical?.available ? `${fmt(p.practical.teamPercent, "%")}${p.practical.filledTable ? " · заполнил таблицу" : ""}. Личный вклад: не оценён` : "не оценивалась"),
       h("td", {}, fmt(p.metrics?.participation, "%")),
       h("td", {}, fmt(p.metrics?.contribution, "%")),

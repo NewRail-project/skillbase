@@ -134,7 +134,7 @@ export default async function LaunchPage() {
   modeForm.appendChild(h("label", { class: "role-option", for: "live-battle" }, battleInput,
     h("span", { class: "role-option-body" },
       h("b", {}, "Командная битва после теста"),
-      h("span", { class: "muted" }, "После Live: два капитана, команды, голосование и канат. Нужно минимум 8 участников"))));
+      h("span", { class: "muted" }, "После Live: два отвечающих, команды, голосование и канат. Нужно минимум 8 участников"))));
   // Вопросы битвы задаются здесь же, до запуска комнаты: набор (этот или другой
   // опубликованный тест), число вопросов и время на вопрос. Значения уходят в
   // rooms/{code}.battleSettings; панель подготовки после Live берёт их как

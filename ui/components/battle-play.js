@@ -204,7 +204,7 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     }
     return h("div", {},
       optionButtons(content, r, { multi, locked: true, team: teamId }),
-      h("p", { class: "battle-status" }, "Вы капитан. Выберите способ ответа:"),
+      h("p", { class: "battle-status" }, "Вы отвечаете от команды. Выберите способ ответа:"),
       h("div", { class: "battle-actions" },
         h("button", { type: "button", class: "btn primary", onclick: () => { pickSelf = true; selection = []; render(); } }, "Ответить самостоятельно"),
         h("button", { type: "button", class: "btn secondary",
@@ -251,7 +251,7 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
   function suddenBlock(who) {
     const r = cr();
     const last = battle.lastExtra;
-    const title = h("h2", {}, "Решающий раунд капитанов");
+    const title = h("h2", {}, "Решающий раунд отвечающих");
     const lastText = last && last.next
       ? (last.reason === "same_time" ? "Время ответов совпало — следующий вопрос." : "Верного ответа не было — следующий вопрос.")
       : "";
@@ -265,12 +265,12 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     if (!isCap) {
       return h("div", {}, title, h("h3", {}, content.text),
         optionButtons(content, r, { multi, locked: true }),
-        h("p", { class: "battle-status" }, "Отвечают капитаны. Побеждает первый правильный ответ."));
+        h("p", { class: "battle-status" }, "Отвечают отвечающие. Побеждает первый правильный ответ."));
     }
     if (confirmed) {
       return h("div", {}, title, h("h3", {}, content.text),
         optionButtons(content, r, { multi, locked: true, team: who.teamId }),
-        h("p", { class: "battle-status" }, "Ответ отправлен. Ждём второго капитана…"));
+        h("p", { class: "battle-status" }, "Ответ отправлен. Ждём второго отвечающего…"));
     }
     return h("div", {}, title, h("h3", {}, content.text),
       optionButtons(content, r, { multi, locked: false, team: who.teamId, onClick: (i) => { toggle(i, multi); render(); } }),
@@ -313,13 +313,13 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     if (!r) {
       return h("div", {},
         who.role === "reserve" ? reserveCard() : h("p", { class: "battle-status" }, "Битва скоро начнётся. Ждём первый вопрос."),
-        who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · капитан" : ""}`) : null);
+        who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · отвечающий" : ""}`) : null);
     }
     const meta = findBattleQuestion(battle, r.questionId);
     const content = battleQuestionContent(test, meta);
     const head = h("div", { class: "battle-question" },
       h("h2", {}, content.text),
-      who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · капитан" : ""}`) : null,
+      who.teamId ? h("span", { class: "battle-chip", "data-team": who.teamId }, `${names[who.teamId]}${who.role === "captain" ? " · отвечающий" : ""}`) : null,
       who.role === "reserve" ? h("span", { class: "battle-chip" }, "Резерв") : null);
     let main;
     if (r.status === "closed") main = resultBlock(r, content, who);
@@ -331,15 +331,15 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
       const mode = r.modes?.[who.teamId] || (who.role === "captain" ? ownState?.decision?.mode || null : null);
       if (r.status === "tiebreak") {
         main = who.role === "captain" ? tiebreakBlock(r, content, who.teamId)
-          : h("p", { class: "battle-status" }, "Голоса разделились. Капитан принимает решение…");
+          : h("p", { class: "battle-status" }, "Голоса разделились. Отвечающий принимает решение…");
       } else if (who.role === "captain" && !mode) main = captainChoice(r, content, who.teamId);
       else if (mode === "self") {
         main = h("div", {}, optionButtons(content, r, { multi: r.type === "multiple", locked: true }),
-          h("p", { class: "battle-status" }, who.role === "captain" ? "Вы ответили самостоятельно." : "Капитан отвечает самостоятельно. Ваше голосование не требуется."));
+          h("p", { class: "battle-status" }, who.role === "captain" ? "Вы ответили самостоятельно." : "Отвечающий отвечает самостоятельно. Ваше голосование не требуется."));
       } else if (mode === "vote" && r.status !== "answering") main = voteBlock(r, content, who.teamId);
       else if (mode === "vote") main = voteBlock(r, content, who.teamId);
       else main = h("div", {}, optionButtons(content, r, { multi: r.type === "multiple", locked: true }),
-        h("p", { class: "battle-status" }, "Капитан выбирает способ ответа…"));
+        h("p", { class: "battle-status" }, "Отвечающий выбирает способ ответа…"));
     }
     return h("div", {}, head, main);
   }
@@ -350,8 +350,8 @@ export function buildBattlePlay({ uid, test, api, onToast = () => {}, now = () =
     const names = teamNamesOf(battle?.settings);
     if (nameElA.textContent !== names.a) nameElA.textContent = names.a;
     if (nameElB.textContent !== names.b) nameElB.textContent = names.b;
-    capA.textContent = battle.captains?.a ? `Капитан: ${nameOf(battle.captains.a)}` : "";
-    capB.textContent = battle.captains?.b ? `Капитан: ${nameOf(battle.captains.b)}` : "";
+    capA.textContent = battle.captains?.a ? `Отвечающий: ${nameOf(battle.captains.a)}` : "";
+    capB.textContent = battle.captains?.b ? `Отвечающий: ${nameOf(battle.captains.b)}` : "";
     const who = info();
     teamA.setAttribute("data-mine", String(who.teamId === "a"));
     teamB.setAttribute("data-mine", String(who.teamId === "b"));

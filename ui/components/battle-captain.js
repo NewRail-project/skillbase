@@ -11,14 +11,14 @@ export function buildBattleCaptain({ test, room, player, gameController, onSelfA
   const state = { showSelfAnswer: false, votingOpen: false, decisionQuestion: null };
 
   // Основной контейнер: вопрос + варианты + панель капитана
-  const el = h("section", { class: "battle-interface captain-interface", "aria-label": "Интерфейс капитана Командной битвы" });
+  const el = h("section", { class: "battle-interface captain-interface", "aria-label": "Интерфейс отвечающего Командной битвы" });
 
   // Header с командой капитана и счётом
   const captainHeader = h("div", { class: "battle-header captain-header" },
     h("div", { class: "captain-info" },
       h("span", { class: "captain-avatar" }, player.avatar || ""),
       h("b", { class: "captain-name" }, player.displayName || player.uid),
-      h("span", { class: "captain-role" }, "Капитан")
+      h("span", { class: "captain-role" }, "Отвечающий")
     ),
     h("div", { class: "captain-score", "aria-live": "polite", "aria-atomic": "true" },
       h("span", { class: "score-label" }, "Командный счёт:"),

@@ -117,7 +117,7 @@ test("участник (не капитан): только чтение, вид�
   const view = buildPracticalPlayer({ api: {}, getMe: () => ({ team: "a", isCaptain: false }) });
   view.update({ task: taskDoc("open"), submission: { status: "draft", cells: { r0c1: "4" } } });
   assert.equal(inputs(view.el).length, 0);
-  assert.match(text(view.el), /Таблицу заполняет капитан/);
+  assert.match(text(view.el), /Таблицу заполняет отвечающий/);
   view.update({ task: taskDoc("open"), submission: { status: "draft", cells: { r0c1: "5" } } });
   assert.match(text(findOne(view.el, e => e.getAttribute && e.getAttribute("data-cell") === "r0c1")), /5/, "ответ обновился на месте");
 });

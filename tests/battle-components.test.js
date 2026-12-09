@@ -108,9 +108,9 @@ test("капитан отвечает сам: выбирает вариант и
 test("не-капитан ждёт выбора; при самостоятельном ответе капитана голосовать не нужно", () => {
   const v = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {} });
   v.update(battle({ phase: "captain_decision", currentRound: { ...battle().currentRound, status: "answering", modes: {} } }));
-  assert.match(all(v.el), /Капитан выбирает способ/);
+  assert.match(all(v.el), /Отвечающий выбирает способ/);
   v.update(battle({ currentRound: { ...battle().currentRound, modes: { a: "self" } } }));
-  assert.match(all(v.el), /Капитан отвечает самостоятельно/);
+  assert.match(all(v.el), /Отвечающий отвечает самостоятельно/);
   v.destroy();
 });
 
@@ -124,7 +124,7 @@ test("спор: капитан выбирает вариант, игроки ж�
   assert.deepEqual(decisions[0], { roundId: 0, teamId: "a", decision: { pick: 1 }, tiebreak: true });
   const pl = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {} });
   pl.update(battle({ phase: "captain_tiebreak", currentRound: cr }));
-  assert.match(all(pl.el), /Капитан принимает решение/);
+  assert.match(all(pl.el), /Отвечающий принимает решение/);
   cap.destroy(); pl.destroy();
 });
 
@@ -211,7 +211,7 @@ test("ведущий: старт вопроса → автошаг закрыв�
   assert.equal(game.state.scores.a > 0, true);
   // единственный вопрос и равный счёт → начинается решающий раунд капитанов
   assert.equal(game.phase, L.PHASES.SUDDEN_DEATH);
-  assert.match(all(host.el), /решающий раунд капитанов/i);
+  assert.match(all(host.el), /решающий раунд отвечающих/i);
   btns(host.el, "Завершить досрочно")[0].click();
   await new Promise((r) => setImmediate(r));
   assert.equal(game.phase, L.PHASES.FINISHED);
@@ -257,7 +257,7 @@ test("решающий раунд: капитан отправляет отве�
   const b = battle({ phase: "sudden_death", currentRound: cr });
   const cap = buildBattlePlay({ uid: "cb", test: TEST, now: () => NOW, api: { makeCaptainDecision: async (x) => { decisions.push(x); } } });
   cap.update(b);
-  assert.match(all(cap.el), /Решающий раунд капитанов/);
+  assert.match(all(cap.el), /Решающий раунд отвечающих/);
   assert.equal(btns(cap.el, "Ответить самостоятельно").length, 0);
   assert.equal(btns(cap.el, "Открыть голосование").length, 0);
   btns(cap.el, "Париж")[0].click();
@@ -267,7 +267,7 @@ test("решающий раунд: капитан отправляет отве�
   assert.match(all(cap.el), /Ответ отправлен/);
   const pl = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {} });
   pl.update(b);
-  assert.match(all(pl.el), /Отвечают капитаны/);
+  assert.match(all(pl.el), /Отвечают отвечающие/);
   assert.equal(findAll(pl.el, (e) => e.tag === "button" && !e.disabled).length, 0);
   cap.destroy(); pl.destroy();
 });

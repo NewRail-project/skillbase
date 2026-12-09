@@ -18,7 +18,7 @@ import { totalScores } from "./battle-practical.js";
 export const TEAM_IDS = ["a", "b"];
 export const TEAM_NAME = Object.freeze({ a: DEFAULT_TEAM_NAMES.a, b: DEFAULT_TEAM_NAMES.b });
 export const ROLE_LABEL = {
-  captain: "Капитан", player: "Игрок", substitute: "Игрок (замена)",
+  captain: "Отвечающий", player: "Игрок", substitute: "Игрок (замена)",
   eliminated: "Выбыл", reserve: "Запасной"
 };
 

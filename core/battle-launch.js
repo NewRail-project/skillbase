@@ -44,12 +44,12 @@ export function validateQuestions(questions = []) {
 // по-прежнему обязаны быть равными.
 export function validateRoster(roster, { noReserve = false } = {}) {
   const errors = [];
-  if (!roster?.captains?.a || !roster?.captains?.b || roster.captains.a === roster.captains.b) return ["Нужны два разных капитана."];
+  if (!roster?.captains?.a || !roster?.captains?.b || roster.captains.a === roster.captains.b) return ["Нужны два разных отвечающих."];
   const gap = Math.abs((roster.teams?.a?.length ?? 0) - (roster.teams?.b?.length ?? 0));
   if (gap > (noReserve === true ? 1 : 0)) {
     errors.push(noReserve === true ? "Команды могут различаться не больше чем на одного игрока." : "Команды должны быть одинакового размера.");
   }
-  if (!roster.teams.a.includes(roster.captains.a) || !roster.teams.b.includes(roster.captains.b)) errors.push("Капитан не состоит в своей команде.");
+  if (!roster.teams.a.includes(roster.captains.a) || !roster.teams.b.includes(roster.captains.b)) errors.push("Отвечающий не состоит в своей команде.");
   const all = [...roster.teams.a, ...roster.teams.b, ...roster.reserve];
   if (new Set(all).size !== all.length) errors.push("Участник указан в составе дважды.");
   return errors;

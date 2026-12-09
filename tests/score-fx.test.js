@@ -79,7 +79,7 @@ test("активная команда: пока капитан не выбрал
   const b = live({});
   assert.deepEqual(activeTeams(b), ["a", "b"]);
   assert.equal(teamStatus(b, "a").state, "choosing");
-  assert.match(teamStatus(b, "a").label, /Капитан выбирает/);
+  assert.match(teamStatus(b, "a").label, /Отвечающий выбирает/);
 });
 
 test("активная команда: голосование показывает прогресс, ответившая перестаёт быть активной", () => {

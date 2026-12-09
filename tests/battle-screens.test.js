@@ -247,7 +247,7 @@ test("участник: видит команду, капитана и счёт"
   const v = buildBattlePlay({ uid: "a1", test: TEST, now: () => NOW, api: {}, nameOf: (u) => "Имя-" + u });
   v.update(battle());
   const t = all(v.el);
-  assert.match(t, /Капитан: Имя-ca/);
+  assert.match(t, /Отвечающий: Имя-ca/);
   assert.match(t, /Команда 1/);
   assert.match(t, /Команда 1.*5/);
   v.destroy();

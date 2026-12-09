@@ -102,7 +102,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
     const av = h("span", { class: "bs-cap-avatar" });
     const nm = h("span", { class: "bs-cap-name" }, "—");
     capEls[id] = { av, nm, key: null, card: h("div", { class: "bs-captain", "data-team": id },
-      av, h("span", { class: "bs-cap-text" }, h("span", { class: "bs-cap-label" }, `Капитан ${id === "a" ? "А" : "Б"}`), nm)) };
+      av, h("span", { class: "bs-cap-text" }, h("span", { class: "bs-cap-label" }, `Отвечающий ${id === "a" ? "А" : "Б"}`), nm)) };
   }
   const scoreLabelA = h("span", { class: "bs-scorebox-label" }, DEFAULT_TEAM_NAMES.a);
   const scoreLabelB = h("span", { class: "bs-scorebox-label" }, DEFAULT_TEAM_NAMES.b);
@@ -187,7 +187,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
       const members = b.teams?.[id] || [];
       teamEls[id].roster.replaceChildren(...members.map((u) => personRow(u, {
         state: out.has(u) ? "out" : u === b.captains?.[id] ? "captain" : null,
-        tag: out.has(u) ? "выбыл" : u === b.captains?.[id] ? "капитан" : subs.has(u) ? "замена" : null
+        tag: out.has(u) ? "выбыл" : u === b.captains?.[id] ? "отвечающий" : subs.has(u) ? "замена" : null
       })));
       const cap = b.captains?.[id];
       const c = capEls[id];
@@ -221,7 +221,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
       return;
     }
     if (b.phase === "sudden_death" && (!r || r.kind !== "extra")) {
-      questionBox.replaceChildren(h("h2", { class: "bs-q-text" }, "Решающий раунд капитанов"), h("p", { class: "bs-note" }, "Счёт равный. Готовим вопрос…"));
+      questionBox.replaceChildren(h("h2", { class: "bs-q-text" }, "Решающий раунд отвечающих"), h("p", { class: "bs-note" }, "Счёт равный. Готовим вопрос…"));
       return;
     }
     if (!r) { questionBox.replaceChildren(h("p", { class: "bs-note" }, "Битва скоро начнётся.")); return; }
@@ -231,7 +231,7 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
     const correct = closed ? (r.correct || []) : [];
     const total = (b.questions || []).length;
     questionBox.replaceChildren(
-      h("p", { class: "bs-q-meta" }, r.kind === "extra" ? "Решающий раунд капитанов" : `Вопрос ${r.index + 1}${total ? ` из ${total}` : ""}`),
+      h("p", { class: "bs-q-meta" }, r.kind === "extra" ? "Решающий раунд отвечающих" : `Вопрос ${r.index + 1}${total ? ` из ${total}` : ""}`),
       h("h2", { class: "bs-q-text" }, content.text),
       h("ul", { class: "bs-options" }, ...content.options.map((text, i) =>
         h("li", { class: "bs-option", ...(correct.includes(i) ? { "data-state": "correct" } : {}) },
@@ -241,9 +241,9 @@ export function buildBattleScreen({ test, nameOf = (u) => u, avatarOf = () => nu
   const MODE_TEXT = (r, id) => {
     if (!r || r.kind === "extra") return "";
     const m = r.modes?.[id];
-    if (r.status === "tiebreak") return "капитан решает спор";
-    if (r.status === "closed") return m === "self" ? "капитан ответил сам" : m === "vote" ? "ответ по голосованию" : "";
-    return m === "self" ? "капитан отвечает сам" : m === "vote" ? "идёт голосование" : "капитан выбирает способ";
+    if (r.status === "tiebreak") return "отвечающий решает спор";
+    if (r.status === "closed") return m === "self" ? "отвечающий ответил сам" : m === "vote" ? "ответ по голосованию" : "";
+    return m === "self" ? "отвечающий отвечает сам" : m === "vote" ? "идёт голосование" : "отвечающий выбирает способ";
   };
 
   function renderStats() {

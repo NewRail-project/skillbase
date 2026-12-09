@@ -159,7 +159,7 @@ export function buildPracticalPlayer({ api, getMe, hostEntry = false, submitLabe
           r.winner === undefined ? null : h("span", {}, r.winner === "tie" ? "Ничья: у команд одинаковый результат." : won ? "Ваша команда победила в практике." : "В практике победила другая команда.")));
       } else if (!hostNote) {
         parts.push(h("p", { class: "pr-note" }, submitted ? pendingNote
-          : isCaptain ? permission.reason : "Таблицу заполняет капитан команды. Здесь видно его ответы."));
+          : isCaptain ? permission.reason : "Таблицу заполняет отвечающий. Здесь видно его ответы."));
       }
       body.replaceChildren(...parts);
       return;

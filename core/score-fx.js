@@ -92,7 +92,7 @@ export function teamStatus(battle, team) {
   if (r.closedAt && r.closedAt[team] != null) return { state: "answered", label: "Ответила", active: false };
   if (r.status === "tiebreak") {
     return hasTie(r.tiebreak?.[team])
-      ? { state: "tiebreak", label: "Капитан решает при ничьей", active: true }
+      ? { state: "tiebreak", label: "Отвечающий решает при ничьей", active: true }
       : { state: "answered", label: "Ответила", active: false };
   }
   const mode = r.modes?.[team];
@@ -100,7 +100,7 @@ export function teamStatus(battle, team) {
     const v = r.voted?.[team];
     return { state: "voting", label: v ? `Голосует: ${v.voted} из ${v.total}` : "Голосует", active: true };
   }
-  if (!mode) return { state: "choosing", label: "Капитан выбирает способ", active: true };
+  if (!mode) return { state: "choosing", label: "Отвечающий выбирает способ", active: true };
   return { state: "answered", label: "Ответила", active: false };
 }
 

@@ -166,7 +166,7 @@ test("экран игрока: счёт, активная команда и пе
   play.update(snap());
   const teamBox = (id) => findOne(play.el, e => e.className === "battle-team" && e.getAttribute("data-team") === id);
   assert.equal(teamBox("a").getAttribute("data-active"), "true");
-  assert.match(text(teamBox("a")), /Капитан выбирает способ/);
+  assert.match(text(teamBox("a")), /Отвечающий выбирает способ/);
   assert.equal(findAll(play.el, e => e.className === "bs-fx").length, 0, "первый снимок эффектов не создаёт");
   play.update(snap({ scores: { a: 10, b: 0 }, currentRound: roundOpen({ modes: { a: "self", b: "vote" }, closedAt: { a: 3 }, voted: { b: { voted: 1, total: 3 } } }), roundSummaries: [summary(0, 10, 0)] }));
   assert.equal(teamBox("a").getAttribute("data-active"), "false");

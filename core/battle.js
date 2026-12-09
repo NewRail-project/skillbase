@@ -228,7 +228,7 @@ export async function makeCaptainDecision(code, { roundId, teamId, decision, tie
       decision,
       at: serverTimestamp()
     }, { merge: false });
-  } catch (err) { throw battleWriteError(err, "Решение капитана"); }
+  } catch (err) { throw battleWriteError(err, "Решение отвечающего"); }
 }
 
 // Чтение решений капитанов раунда.

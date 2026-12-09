@@ -187,7 +187,7 @@ export function shuffle(items, rng = Math.random) {
 // Если делят 1-е место трое и более — «Дуэль» между ними за обе позиции.
 export function pickCaptains(ranking = []) {
   const list = ranking.filter((r) => r && r.uid);
-  if (list.length < 2) return { error: "Для выбора капитанов нужно минимум 2 участника." };
+  if (list.length < 2) return { error: "Для выбора отвечающих нужно минимум 2 участника." };
   const sorted = [...list].sort((x, y) => (y.score || 0) - (x.score || 0));
   const topScore = sorted[0].score || 0;
   const topGroup = sorted.filter((r) => (r.score || 0) === topScore);
@@ -211,7 +211,7 @@ export function resolveCaptainsAfterDuel(pick, duelWinners = []) {
   if (!pick?.needsDuel) return { captains: pick?.captains };
   const need = pick.slots || 1;
   const winners = duelWinners.filter((uid) => pick.tied.includes(uid));
-  if (winners.length < need) return { error: "Дуэль не определила капитанов." };
+  if (winners.length < need) return { error: "Дуэль не определила отвечающих." };
   return need === 1
     ? { captains: { a: pick.captainA, b: winners[0] } }
     : { captains: { a: winners[0], b: winners[1] } };
@@ -252,8 +252,8 @@ export function participationOrder(players = []) {
 export function buildRoster({ memberIds = [], captains, rng = Math.random, minPlayers = DEFAULT_BATTLE_SETTINGS.minPlayers, noReserve = false, distribution = DISTRIBUTION.RANDOM, order = null } = {}) {
   const all = [...new Set(memberIds)];
   if (all.length < minPlayers) return { error: `Для битвы нужно минимум ${minPlayers} участников.` };
-  if (!captains?.a || !captains?.b || captains.a === captains.b) return { error: "Нужны два разных капитана." };
-  if (!all.includes(captains.a) || !all.includes(captains.b)) return { error: "Капитан не входит в список участников." };
+  if (!captains?.a || !captains?.b || captains.a === captains.b) return { error: "Нужны два разных отвечающих." };
+  if (!all.includes(captains.a) || !all.includes(captains.b)) return { error: "Отвечающий не входит в список участников." };
 
   const others = all.filter((uid) => uid !== captains.a && uid !== captains.b);
   // Размеры команд (с капитаном): без резерва — А на одного больше при нечётном
@@ -341,7 +341,7 @@ export function movePlayer(roster, uid, to) {
   if (!from) return { error: "Участник не найден в составе." };
   if (![...TEAM_IDS, RESERVE].includes(to)) return { error: "Неизвестное назначение." };
   if (from === to) return { roster, changed: false };
-  if (roster.captains.a === uid || roster.captains.b === uid) return { error: "Капитана нельзя переместить: сначала назначьте другого." };
+  if (roster.captains.a === uid || roster.captains.b === uid) return { error: "Отвечающего нельзя переместить: сначала назначьте другого." };
   const next = cloneRoster(roster);
   removeFromGroups(next, uid);
   if (to === RESERVE) next.reserve.push(uid);
@@ -356,7 +356,7 @@ export function setCaptain(roster, teamId, uid) {
   const from = teamOf(roster, uid);
   if (!from) return { error: "Участник не найден." };
   const otherId = teamId === "a" ? "b" : "a";
-  if (roster.captains[otherId] === uid) return { error: "Этот участник — капитан другой команды." };
+  if (roster.captains[otherId] === uid) return { error: "Этот участник — отвечающий другой команды." };
   if (roster.captains[teamId] === uid) return { roster, changed: false };
   const next = cloneRoster(roster);
   if (from !== teamId) {

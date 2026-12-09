@@ -14,11 +14,11 @@ import { battleSummaryView } from "./battle-summary-view.js";
 const PHASE_LABEL = {
   battle_ready: "Готовы к старту",
   question_starting: "Подготовка вопроса",
-  captain_decision: "Капитаны выбирают способ ответа",
+  captain_decision: "Отвечающие выбирают способ ответа",
   voting: "Идёт голосование",
-  captain_tiebreak: "Капитаны решают спорные варианты",
+  captain_tiebreak: "Отвечающие решают спорные варианты",
   question_result: "Результат вопроса",
-  sudden_death: "Ничья: нужен решающий раунд капитанов",
+  sudden_death: "Ничья: нужен решающий раунд отвечающих",
   finished: "Битва завершена",
   cancelled: "Битва отменена"
 };
@@ -64,7 +64,7 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
       // После закрытия последнего вопроса — решающий раунд или завершение.
       if (game.phase === PHASES.QUESTION_RESULT && isGameComplete(game.state)) {
         const next = await game.afterMainRounds();
-        note = next === "sudden_death" ? "Счёт равный: начинается решающий раунд капитанов." : "";
+        note = next === "sudden_death" ? "Счёт равный: начинается решающий раунд отвечающих." : "";
       }
       if (game.phase === PHASES.FINISHED && !finishedHandled) {
         finishedHandled = true;
@@ -126,9 +126,9 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
     const mode = r?.modes?.[id];
     const v = game.voted[id];
     const names = teamNamesOf(game.state.settings);
-    const modeText = !r ? "" : mode === "self" ? "капитан отвечает сам" : mode === "vote" ? `${v.voted} из ${v.total} проголосовали` : "капитан выбирает";
+    const modeText = !r ? "" : mode === "self" ? "отвечающий отвечает сам" : mode === "vote" ? `${v.voted} из ${v.total} проголосовали` : "отвечающий выбирает";
     return h("li", {}, h("span", { class: "battle-chip", "data-team": id }, `${names[id]}`),
-      ` капитан ${nameOf(game.state.roster.captains[id])}${modeText ? " · " + modeText : ""}`);
+      ` отвечающий ${nameOf(game.state.roster.captains[id])}${modeText ? " · " + modeText : ""}`);
   }
 
   function playersList() {
@@ -155,9 +155,9 @@ export function buildBattleHost({ game, test, players = [], onToast = () => {}, 
     if (phase === PHASES.SUDDEN_DEATH) {
       const last = game.lastExtra;
       parts.push(h("div", { class: "battle-question" },
-        h("h2", {}, `Решающий раунд капитанов${game.extraIndex ? ` · вопрос ${game.extraIndex + (r ? 1 : 0)}` : ""}`),
+        h("h2", {}, `Решающий раунд отвечающих${game.extraIndex ? ` · вопрос ${game.extraIndex + (r ? 1 : 0)}` : ""}`),
         last && last.next ? h("p", { class: "battle-status" }, last.reason === "same_time" ? "Время ответов совпало — следующий вопрос." : "Верного ответа не было — следующий вопрос.") : null,
-        h("p", { class: "battle-status" }, "Капитаны отвечают самостоятельно; побеждает первый правильный ответ.")));
+        h("p", { class: "battle-status" }, "Отвечающие отвечают самостоятельно; побеждает первый правильный ответ.")));
     }
     if (r && phase !== PHASES.FINISHED) {
       const meta = { id: r.question.id, src: r.question.src, text: r.question.text, options: r.question.options };

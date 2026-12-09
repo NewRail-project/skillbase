@@ -82,11 +82,11 @@ test("отказ правил превращается в понятное со�
   const denied = fn({ code: "permission-denied" }, "Голос");
   assert.match(denied.message, /Голос не принят.*Обновите страницу/);
   assert.doesNotMatch(denied.message, /permission-denied|Missing or insufficient/);
-  assert.match(fn({ code: "unavailable" }, "Решение капитана").message, /нет связи/);
+  assert.match(fn({ code: "unavailable" }, "Решение отвечающего").message, /нет связи/);
   const plain = new Error("своё");
   assert.equal(fn(plain), plain, "прочие ошибки не подменяются");
   assert.match(battleSrc, /catch \(err\) \{ throw battleWriteError\(err, "Голос"\); \}/);
-  assert.match(battleSrc, /catch \(err\) \{ throw battleWriteError\(err, "Решение капитана"\); \}/);
+  assert.match(battleSrc, /catch \(err\) \{ throw battleWriteError\(err, "Решение отвечающего"\); \}/);
 });
 
 // ---------- одна комната занятия ----------

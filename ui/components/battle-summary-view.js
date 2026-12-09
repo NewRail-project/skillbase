@@ -49,14 +49,14 @@ function questionsTable(s) {
       cell("Верно", num(t.correct)),
       cell("Неверно", num(t.wrong)),
       cell("Ответ не засчитан", num(t.notCounted)),
-      cell("Капитан сам / голосование", `${t.self} / ${t.vote}`),
+      cell("Отвечающий сам / голосование", `${t.self} / ${t.vote}`),
       cell("Споров", num(t.tiebreak)));
   };
   return h("div", { class: "table-wrap" },
     h("table", { class: "table table-stack bsum-table", "aria-label": "Статистика по вопросам" },
-      h("thead", {}, h("tr", {}, ...["Команда", "Верно", "Неверно", "Ответ не засчитан", "Капитан сам / голосование", "Споров"].map((t) => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ...["Команда", "Верно", "Неверно", "Ответ не засчитан", "Отвечающий сам / голосование", "Споров"].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, row("a"), row("b"))),
-    q.extra ? h("p", { class: "muted" }, `Решающих раундов капитанов: ${q.extra}.`) : null);
+    q.extra ? h("p", { class: "muted" }, `Решающих раундов отвечающих: ${q.extra}.`) : null);
 }
 
 function playersTable(s) {

@@ -21,7 +21,7 @@ import { READY_GOOD, READY_WEAK } from "./live-report.js";
 export const REPORT_VERSION = 1;
 export const DYNAMICS_STEP = 10; // п.п., с которых изменение считается заметным
 export const READINESS_NOTE = "Учебная оценка по результатам этого занятия, а не объективный уровень профессиональной компетентности.";
-export const PRACTICAL_CONTRIBUTION_NOTE = "Личный вклад в практике не оценивается: таблицу вводит капитан, и по сохранённым данным вклад участников не разделить.";
+export const PRACTICAL_CONTRIBUTION_NOTE = "Личный вклад в практике не оценивается: таблицу вводит отвечающий, и по сохранённым данным вклад участников не разделить.";
 
 const round1 = (v) => Math.round(v * 10) / 10;
 const avg = (list) => (list.length ? round1(list.reduce((s, v) => s + v, 0) / list.length) : null);

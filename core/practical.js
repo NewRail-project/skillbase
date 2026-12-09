@@ -304,7 +304,7 @@ export function canCheckEntry(tasks, entry) {
 
 // Можно ли команде править таблицу: задание открыто, не отправлено, пишет капитан.
 export function canEditSubmission({ taskStatus, submission, isCaptain }) {
-  if (!isCaptain) return { ok: false, reason: "Заполняет таблицу капитан команды." };
+  if (!isCaptain) return { ok: false, reason: "Заполняет таблицу отвечающий." };
   if (taskStatus !== TASK_STATUS.OPEN) return { ok: false, reason: "Задание сейчас закрыто." };
   if (submission?.status === SUBMISSION.SUBMITTED) return { ok: false, reason: "Таблица уже отправлена и зафиксирована." };
   return { ok: true, reason: "" };
