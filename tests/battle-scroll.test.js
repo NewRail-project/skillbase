@@ -19,7 +19,13 @@ let rectState = { top: 800, bottom: 1000 };
 El.prototype.getBoundingClientRect = function () { return rectState; };
 
 // Фейковый window: собирает вызовы scrollTo. Убирается после каждого теста.
-function fakeWindow({ innerHeight = 600, scrollY = 0, reduced = false } = {}) {
+// document и getComputedStyle не заменяются целиком: интеграционным тестам
+// файла нужен createElement из fake-dom — ставим только свои поля и
+// восстанавливаем прежние в dropWindow.
+let savedDocument = null;
+let savedGetComputedStyle = null;
+let fakeDomActive = false;
+function fakeWindow({ innerHeight = 600, scrollY = 0, reduced = false, reactionBar = null } = {}) {
   const calls = [];
   globalThis.window = {
     innerHeight,
@@ -27,9 +33,38 @@ function fakeWindow({ innerHeight = 600, scrollY = 0, reduced = false } = {}) {
     scrollTo: (o) => calls.push(o),
     matchMedia: () => ({ matches: reduced })
   };
+  if (!fakeDomActive) {
+    fakeDomActive = true;
+    savedGetComputedStyle = globalThis.getComputedStyle;
+    savedDocument = globalThis.document;
+  }
+  globalThis.getComputedStyle = () => ({
+    getPropertyValue: (prop) => prop === "--topbar-h" ? "60px" : ""
+  });
+  const baseQS = savedDocument && typeof savedDocument.querySelector === "function"
+    ? savedDocument.querySelector.bind(savedDocument) : null;
+  globalThis.document = Object.assign({}, savedDocument || {}, {
+    documentElement: { scrollHeight: 2000, clientHeight: innerHeight },
+    querySelector: (sel) => {
+      if (sel === ".room-reaction-bar") return reactionBar;
+      return baseQS ? baseQS(sel) : null;
+    }
+  });
   return calls;
 }
-function dropWindow() { delete globalThis.window; }
+function dropWindow() {
+  delete globalThis.window;
+  // Идемпотентно: повторный вызов (в finally после ручного drop) ничего
+  // не ломает — document не удаляется второй раз.
+  if (!fakeDomActive) return;
+  fakeDomActive = false;
+  if (savedGetComputedStyle) globalThis.getComputedStyle = savedGetComputedStyle;
+  else delete globalThis.getComputedStyle;
+  if (savedDocument) globalThis.document = savedDocument;
+  else delete globalThis.document;
+  savedGetComputedStyle = null;
+  savedDocument = null;
+}
 
 const elAt = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom }) });
 
@@ -131,6 +166,65 @@ test("мобильный вьюпорт 400px: вопрос не влезает 
     sync("main:1:q2");
     assert.equal(calls.length, 1, "уже видимый вопрос — без лишнего движения");
   } finally { dropWindow(); rectState = { top: 800, bottom: 1000 }; }
+});
+
+// ---------- Новые тесты для align: "center" ----------
+
+test("align: 'center' — элемент ниже рабочей зоны позиционируется по нижней границе зоны", () => {
+  const calls = fakeWindow({ innerHeight: 800, reactionBar: { offsetHeight: 50 } });
+  try {
+    // headerH = 60, footerH = 50 + 8 = 58.
+    // viewportTop = 68, viewportBottom = 800 - 58 = 742. viewportHeight = 674.
+    // Элемент высотой 200 на top = 800 (низ 1000) ниже viewportBottom (742).
+    const sync = createBattleQuestionScroll(() => elAt(800, 1000), { align: "center" });
+    sync("p:1");
+    assert.equal(calls.length, 1);
+    // desiredTopInViewport = viewportBottom - elementHeight = 742 - 200 = 542.
+    // top = window.scrollY (0) + rect.top (800) - desiredTopInViewport (542) = 258.
+    assert.equal(calls[0].top, 258);
+  } finally { dropWindow(); }
+});
+
+test("align: 'center' — элемент выше рабочей зоны прижимается к верхней границе зоны", () => {
+  const calls = fakeWindow({ innerHeight: 800, reactionBar: { offsetHeight: 50 } });
+  try {
+    // viewportTop = 68. Элемент на top = 20 (низ 200) выше viewportTop.
+    const sync = createBattleQuestionScroll(() => elAt(20, 200), { align: "center" });
+    sync("p:1");
+    assert.equal(calls.length, 1);
+    // desiredTopInViewport = viewportTop = 68.
+    // top = 0 + 20 - 68 -> max(0, -48) -> 0.
+    assert.equal(calls[0].top, 0);
+  } finally { dropWindow(); }
+});
+
+test("align: 'center' — элемент целиком внутри рабочей зоны не скроллит", () => {
+  const calls = fakeWindow({ innerHeight: 800, reactionBar: { offsetHeight: 50 } });
+  try {
+    // viewportTop = 68, viewportBottom = 742. Элемент на top = 100, bottom = 300 целиком внутри.
+    const sync = createBattleQuestionScroll(() => elAt(100, 300), { align: "center" });
+    sync("p:1");
+    assert.equal(calls.length, 0);
+  } finally { dropWindow(); }
+});
+
+test("align: 'center' — тот же ключ дважды вызывает scrollTo один раз", () => {
+  const calls = fakeWindow({ innerHeight: 800, reactionBar: { offsetHeight: 50 } });
+  try {
+    const sync = createBattleQuestionScroll(() => elAt(800, 1000), { align: "center" });
+    sync("p:1");
+    sync("p:1");
+    assert.equal(calls.length, 1);
+  } finally { dropWindow(); }
+});
+
+test("align: 'center' — prefers-reduced-motion даёт behavior auto", () => {
+  const calls = fakeWindow({ innerHeight: 800, reduced: true, reactionBar: { offsetHeight: 50 } });
+  try {
+    const sync = createBattleQuestionScroll(() => elAt(800, 1000), { align: "center" });
+    sync("p:1");
+    assert.equal(calls[0].behavior, "auto");
+  } finally { dropWindow(); }
 });
 
 // ---------- Интеграция: участник ----------

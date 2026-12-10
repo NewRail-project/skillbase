@@ -75,6 +75,7 @@ import {
   studentsPanel, recommendationsPanel
 } from "../components/live-report.js";
 import { getSubject, getTopic } from "../../core/subjects.js";
+import { createBattleQuestionScroll } from "../components/battle-scroll.js";
 import { buildBattlePrep } from "../../ui/components/battle-prep.js";
 import { subscribeBattle, getOwnBattleState, launchBattle } from "../../core/battle.js";
 import { listMyTests } from "../../core/editor.js";
@@ -123,6 +124,9 @@ let lastReactionSig = null;
 let journalOpen = false;     // раскрыт ли журнал пары (переживает перерисовку вида)
 // Диагностическая панель администратора (создаётся только для роли admin).
 let diagPanel = null;
+// Автопозиционирование вопроса участника: создаётся в RoomPage,
+// вызывается в конце renderPage при смене qid (no-op до создания).
+let scrollParticipantQuestion = () => {};
 let diagRunner = null;
 let battleUnsub = null;
 let battleState = null;
@@ -1003,6 +1007,17 @@ export default async function RoomPage() {
   applyReveals();
   local.receivedMs = Date.now();
 
+  // Автопозиционирование вопроса участника: при фактической смене qid
+  // (конец renderPage) панель вопроса выводится по центру рабочей зоны —
+  // под фиксированной шапкой и над нижней панелью реакций.
+  scrollParticipantQuestion = createBattleQuestionScroll(
+    () => {
+      const head = page.querySelector(".room-view .panel .question-head");
+      return head ? (head.closest(".panel") || head) : null;
+    },
+    { align: "center" }
+  );
+
   destroyDiagPanel();
   if (canUseAdminDiagnostics({ profile: State.profile, guest: false, learner: true })) {
     diagPanel = createAdminDiagPanel({
@@ -1653,6 +1668,11 @@ function renderPage(page) {
   updateLiveTexts();
   diagPanel?.refresh();
   diagRunner?.apply();
+
+  if (role() === "player") {
+    const qid = liveInfo().qid;
+    scrollParticipantQuestion(qid ? `p:${qid}` : null);
+  }
 }
 
 // Снапшоты → события (звуки, вибрация, вспышки) → реакция на статусы.
@@ -4573,7 +4593,8 @@ function finishedPlayerView(wrap, room, li) {
     wrap.appendChild(h("section", { class: "panel" },
       h("div", { class: "panel-head" }, h("h2", {}, "Как считались баллы")),
       h("ol", { class: "live-accuracy" },
-        results.map((r, i) => h("li", {}, `Вопрос ${i + 1}: ${formatBreakdown(r)}`)))));
+        results.map((r, i) => h("li", {}, `Вопрос ${i + 1}: ${formatBreakdown(r)}`))),
+      mine ? h("p", { class: "muted" }, `Итого: ${mine.score} б.`) : null));
   }
   const duelWidget = duelPlayerWidget();
   if (duelWidget) wrap.appendChild(duelWidget);

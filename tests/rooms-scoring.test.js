@@ -98,7 +98,9 @@ test('computeScores: серия капается на 50% (5 и более по�
   const board = computeScores([player], manyKeys, [0, 1, 2, 3, 4, 5, 6],
     { qDurationSec: 20, qStarts });
   // Множители 1.1, 1.2, 1.3, 1.4 → 1,1,1,1; с 5-го подряд — 1.5 → 2; далее 2.
-  assert.equal(board[0].score, 1 + 1 + 1 + 1 + 2 + 2 + 2);
+  // Суммируется сырой вклад: 1.1+1.2+1.3+1.4+1.5+1.5+1.5 = 9.5 → 10.
+  // Кап виден: вклад с 6-го перестаёт расти (1.5, 1.5, 1.5 — не 1.6+).
+  assert.equal(board[0].score, 10);
   assert.equal(board[0].max, 7);
 });
 

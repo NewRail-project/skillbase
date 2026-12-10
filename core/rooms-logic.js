@@ -174,12 +174,14 @@ export function scoreBreakdown(basePoints, { streak = 0, speed = 0 } = {}) {
   const base = basePoints || 1;
   const streakRate = streakRatio(streak);
   const speedRate = Math.min(SPEED_MAX, Math.max(0, Number(speed) || 0));
-  const total = Math.round(base * (1 + streakRate + speedRate));
+  const raw = base * (1 + streakRate + speedRate);
+  const total = Math.round(raw);
   const streakBonus = Math.round(base * streakRate);
   // Скорость = остаток, чтобы base + серия + скорость всегда равнялись total.
   const speedBonus = total - base - streakBonus;
   return {
     base,
+    raw,
     streakMult: Math.round((1 + streakRate) * 100) / 100,
     streakBonus,
     speedBonus,
@@ -353,7 +355,7 @@ export function computeScores(players, keys, openedIndexes = [], speed = null) {
   const normalized = normalizeKeys(keys);
   const perPlayer = (players || []).filter(p => !p.observer).map(raw => {
     const player = speed ? normalizePlayerTimes(raw) : raw;
-    let score = 0;
+    let rawScore = 0;
     let max = 0;
     let correctCount = 0;
     let answered = 0;
@@ -383,7 +385,7 @@ export function computeScores(players, keys, openedIndexes = [], speed = null) {
           streak,
           speed: speed ? speedRatioFor(player, qid, speed) : 0
         });
-        score += breakdown.total;
+        rawScore += breakdown.raw;
         results.push({ qid, answered: true, correct: true, points: breakdown.total, breakdown });
       } else {
         streak = 0; // неверный ответ сбрасывает серию
@@ -394,7 +396,7 @@ export function computeScores(players, keys, openedIndexes = [], speed = null) {
       uid: player.uid,
       name: player.name || "Участник",
       isAdminPlayer: player.isAdminPlayer === true,
-      score,
+      score: Math.round(rawScore),
       max,
       correctCount,
       // Сколько ответов дано и сколько вопросов уже завершено — для
