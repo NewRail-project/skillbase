@@ -1,0 +1,33 @@
+# CI для Skillbase
+
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Установка Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20
+        cache: 'npm'
+
+    - name: Установка зависимостей
+      run: npm ci
+
+    - name: Запуск тестов
+      run: npm test
+
+    - name: Проверка проекта
+      run: node tools/check.cjs
+
+# npm run test:rules не включён: требует Firebase-токен; запускается локально
