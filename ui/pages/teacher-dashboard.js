@@ -96,7 +96,6 @@ export default async function TeacherDashboardPage() {
     const teacherGroups = isStaff() && profile?.teacherGroups ? profile.teacherGroups : null;
     const isAdmin = profile?.role === "admin";
 
-    // Загружаем данные параллельно
     const [attempts, assignments] = await Promise.all([
       listOrgAttempts(orgId, {
         groupIdFilter: teacherGroups,
@@ -171,7 +170,6 @@ async function buildPendingReviewBlock(attempts) {
     return section;
   }
 
-  // Загружаем имена для отображения
   const userIds = [...new Set(pending.map(a => a.userId).filter(Boolean))];
   let nameMap = new Map();
   try {
@@ -324,7 +322,6 @@ function buildQuickActionsBlock() {
 
 // Блок 4: Последняя активность
 async function buildRecentActivityBlock(attempts) {
-  // Фильтруем завершённые события (submitted и graded)
   const recentEvents = attempts
     .filter(a => a.status === "submitted" || a.status === "graded")
     .sort((a, b) => {
@@ -347,7 +344,6 @@ async function buildRecentActivityBlock(attempts) {
     return section;
   }
 
-  // Загружаем имена
   const userIds = [...new Set(recentEvents.map(a => a.userId).filter(Boolean))];
   let nameMap = new Map();
   try {

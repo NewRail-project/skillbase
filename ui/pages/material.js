@@ -130,7 +130,7 @@ export default async function MaterialPage() {
   // живёт в самом адресе, поэтому сохраняется после обновления страницы.
   const back = freeMode ? readerBackTarget(routeParts) : { mode: "other", hash: "" };
   const roomCode = back.mode === "room" ? decodeURIComponent(routeParts[2]).toUpperCase() : "";
-  // Самостоятельный материал (этап 3): возврат в каталог материалов,
+  // Самостоятельный материал: возврат в каталог материалов,
   // а не к несуществующему тесту. Редактор открывает предпросмотр как
   // #material/<id>/preview/materials — «К редактору» вернёт в каталог.
   const fromLibrary = freeMode && back.mode !== "room";
@@ -256,7 +256,7 @@ export default async function MaterialPage() {
     tocBtn.setAttribute("aria-expanded", String(open));
   });
 
-  // ---------- PDF-вложение (этап 5, исправление по аудиту) ----------
+  // ---------- PDF-вложение ----------
   //
   // Раньше: ссылка blob: без target="_blank". На iOS Safari и части
   // Android-вебвью атрибут download игнорируется — браузер навигируется в

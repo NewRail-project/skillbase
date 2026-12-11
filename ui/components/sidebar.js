@@ -21,7 +21,7 @@ const GROUPS = [
       { id: "analytics", label: lt("nav.analytics"), icon: icons.analytics, route: "#analytics", auth: true, roles: ["teacher", "admin"] },
       // Предметы
       { id: "disciplines", label: lt("nav.disciplines"), icon: icons.disciplines, route: "#disciplines", auth: true },
-      // Расписание: даты занятий и сроков (этап 4). Видно всем ролям.
+      // Расписание: даты занятий и сроков. Видно всем ролям.
       { id: "calendar", label: lt("nav.calendar"), icon: icons.calendar, route: "#calendar", auth: true },
       { id: "lessons", label: lt("nav.lessons"), icon: icons.clipboard, route: "#lessons", auth: true, roles: ["teacher", "admin"] },
       { id: "materials", label: lt("nav.materials"), icon: icons.materials, route: "#materials", auth: true, roles: ["teacher", "admin"] },

@@ -213,7 +213,6 @@ function buildMaterialEditor(editing) {
       subFields.textContent = "";
       const t = typeSelect.value;
       
-      // Обновляем значение textInput при смене типа блока
       if (block.text) {
         textInput.value = block.text;
       } else {
@@ -273,7 +272,6 @@ function buildMaterialEditor(editing) {
 
     typeSelect.addEventListener("change", () => {
       const next = { type: typeSelect.value };
-      // Сохраняем содержимое при смене типа блока
       if (block.text) next.text = block.text;
       if (block.items) next.items = block.items;
       if (block.kind && next.type === "callout") next.kind = block.kind;

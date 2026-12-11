@@ -77,7 +77,7 @@ const routes = {
   "test-history": { file: "ui/pages/test-history.js",       title: "История теста",        tkey: "title.results",     auth: true, roles: STAFF },
   "results":      { file: "ui/pages/results.js",           title: "Результаты",           tkey: "title.results",     auth: true, roles: STAFF },
   "analytics":    { file: "ui/pages/analytics.js",         title: "Аналитика",            tkey: "title.analytics",   auth: true, roles: STAFF },
-  // Аналитика учебной темы (этап 6): показатель темы + частые ошибки.
+  // Аналитика учебной темы: показатель темы + частые ошибки.
   "topic-analytics": { file: "ui/pages/topic-analytics.js", title: "Аналитика темы",      auth: true, roles: STAFF },
   "review":       { file: "ui/pages/review.js",            title: "Проверка попытки",     auth: true, roles: STAFF },
   "assignments":  { file: "ui/pages/assignments.js",       title: "Задания",              tkey: "title.assignments", auth: true },
@@ -94,9 +94,9 @@ const routes = {
   // Отдельная страница темы: материалы и тесты темы. #subjects/<id>
   // обслуживается той же страницей subjects.js по State.routeParam.
   "topic":        { file: "ui/pages/topic.js",             title: "Тема",                 tkey: "title.topic",       auth: true },
-  // Расписание: даты занятий, публикаций, сроков и заданий (этап 4).
+  // Расписание: даты занятий, публикаций, сроков и заданий.
   "calendar":     { file: "ui/pages/calendar.js",          title: "Расписание",           auth: true },
-  // Библиотека материалов: единый каталог книг и PDF (этап 3).
+  // Библиотека материалов: единый каталог книг и PDF.
   "materials":    { file: "ui/pages/materials.js",         title: "Материалы",            tkey: "title.materials",   auth: true, staffOnly: true },
   // Рейтинг: агрегат попыток организации (staff). Страница существовала,
   // но не была подключена к маршрутизатору — ссылка в меню вела на 404.

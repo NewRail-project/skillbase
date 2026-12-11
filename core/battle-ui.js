@@ -1,6 +1,6 @@
 // core/battle-ui.js — контроллер пользовательского интерфейса Skillbase Battle.
 // Управляет показом интерфейсов капитана, игрока и запасного участника.
-// Соединяет компоненты с battle.js (если он будет создан) или другими источниками данных.
+// Соединяет компоненты с battle.js и updateService.
 // Не содержит игровой логики — только отображение и обработку событий.
 import { h } from "../shared/dom.js";
 import { isStaff } from "./auth.js";
@@ -16,16 +16,9 @@ export class BattleUIController {
     this.updateService = updateService; // { subscribe, unsubscribe }
     this.components = {};
 
-    // Определяем роль текущего пользователя в битве
     this.role = this.determineBattleRole();
-
-    // Создаем UI контейнеры для каждого типа интерфейса
     this.createUIContainers();
-
-    // Создаем компоненты в зависимости от роли
     this.createComponents();
-
-    // Подписываемся на обновления данных битвы
     this.subscribeToBattleUpdates();
   }
 
@@ -45,7 +38,6 @@ export class BattleUIController {
   }
 
   createUIContainers() {
-    // Создаем контейнеры для каждого типа интерфейса (скрыты по умолчанию)
     this.ui = {
       captain: h("div", { class: "battle-interface-container captain-container", hidden: true }),
       player: h("div", { class: "battle-interface-container player-container", hidden: true }),
@@ -53,7 +45,6 @@ export class BattleUIController {
       observer: h("div", { class: "battle-interface-container observer-container", hidden: true })
     };
 
-    // Добавляем контейнеры в DOM (они будут управлять видимостью)
     const app = document.getElementById("app");
     if (app) {
       Object.values(this.ui).forEach(container => app.appendChild(container));
@@ -126,34 +117,29 @@ export class BattleUIController {
   subscribeToBattleUpdates() {
     if (!this.updateService) return;
 
-    // Подписываемся на вопросы битвы
     this.updateService.subscribe("battleQuestion", (question) => {
       if (this.components.captain) this.components.captain.updateQuestion(question);
       if (this.components.player) this.components.player.updateQuestion(question);
       if (this.components.reserve) this.components.reserve.updateQuestion(question);
     });
 
-    // Подписываемся на варианты ответов
     this.updateService.subscribe("battleOptions", (options) => {
       if (this.components.captain) this.components.captain.updateOptions(options);
       if (this.components.player) this.components.player.updateOptions(options);
     });
 
-    // Подписываемся на таймер
     this.updateService.subscribe("battleTimer", (left, total) => {
       if (this.components.captain) this.components.captain.updateTimer(left, total);
       if (this.components.player) this.components.player.updateTimer(left, total);
       if (this.components.reserve) this.components.reserve.updateTimer(left, total);
     });
 
-    // Подписываемся на голоса
     this.updateService.subscribe("battleVotes", (votes, participants) => {
       if (this.components.player) {
         this.components.player.updateVotes(votes, participants);
       }
     });
 
-    // Подписываемся на состояние голосования
     this.updateService.subscribe("battleVotingState", (votingOpen, hasVoted) => {
       if (this.components.captain) this.components.captain.setVotingOpen(votingOpen);
       if (this.components.player) {
@@ -165,20 +151,17 @@ export class BattleUIController {
       }
     });
 
-    // Подписываемся на счета команд
     this.updateService.subscribe("battleScores", (scores) => {
       if (this.components.captain) this.components.captain.updateScore(scores.a, scores.b);
       if (this.components.player) this.components.player.updateScores(scores);
       if (this.components.reserve) this.components.reserve.updateScores(scores);
     });
 
-    // Подписываемся на статус битвы
     this.updateService.subscribe("battleStatus", (status) => {
       if (this.components.reserve) this.components.reserve.setBattleStatus(status);
       this.updateUIVisibility();
     });
 
-    // Подписываемся на статус резервного участника
     this.updateService.subscribe("reserveStatus", (status) => {
       if (this.components.reserve) {
         if (status === "substitution_requested") this.components.reserve.setReadyToSubstitute(true);
@@ -246,12 +229,10 @@ export class BattleUIController {
   }
 
   updateUIVisibility() {
-    // Показываем только интерфейс для текущей роли
     Object.keys(this.ui).forEach(role => {
       this.ui[role].hidden = role !== this.role;
     });
 
-    // Для капитана и игрока показываем battle-interface-контейнеры
     if (["captain", "player"].includes(this.role)) {
       this.ui[this.role].classList.add("active");
     }
@@ -268,7 +249,6 @@ export class BattleUIController {
   }
 }
 
-// Фабрика для создания battle UI контроллера
 export function createBattleUI(room, test, localState, updateService) {
   return new BattleUIController(room, test, localState, updateService);
 }

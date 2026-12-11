@@ -1,5 +1,3 @@
-// shared/utils.js — утилиты.
-//
 export function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')

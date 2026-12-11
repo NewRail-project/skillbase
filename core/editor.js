@@ -140,7 +140,6 @@ export function resetTest(test) {
   return getCurrentTest();
 }
 
-// Публикация теста.
 export async function publishTest(testId) {
   try {
     if (!navigator.onLine) throw new Error("Нет подключения к интернету. Публикация невозможна.");

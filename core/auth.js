@@ -420,7 +420,6 @@ export async function signInAsGuest(roomId, displayName, avatarId, role = "playe
     throw new Error("Комната не найдена или неактивна.");
   }
 
-  // Создаём документ участника.
   await joinRoomAsGuest(roomId, nameCheck.value, avatarId, role);
 }
 

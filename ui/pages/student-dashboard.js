@@ -84,7 +84,6 @@ export default async function StudentDashboardPage() {
       return page;
     }
 
-    // Загружаем данные параллельно
     const [assignments, attempts, subjects] = await Promise.all([
       getStudentAssignments(groupId, orgId),
       listMyAttempts(uid),
@@ -310,7 +309,6 @@ async function buildDisciplineProgressBlock(subjects, attempts) {
 
   const list = h("div", { class: "list" });
 
-  // Загружаем темы для каждого предмета параллельно
   const topicsData = await Promise.all(
     subjects.slice(0, 5).map(async subject => {
       try {

@@ -16,8 +16,8 @@ export const LOW_PERCENT_THRESHOLD = 40;
 // Проверку ответов берём у scoring.js — та же логика, что при проверке
 // попытки студенту и в live-комнатах.
 import { isCorrect } from "./scoring.js";
-// Аналитика ученика переиспользует существующие расчёты progress.js
-// (этап 6 не заменяет их): средний балл, предметы, слабые темы, динамика.
+// Аналитика ученика переиспользует существующие расчёты progress.js:
+// средний балл, предметы, слабые темы, динамика.
 import { computeStudentProgress } from "./progress.js";
 
 export function analyticsAttempt(attempt) {
@@ -123,7 +123,7 @@ function attemptPercent(attempt) {
 
 function toTimeMs(value) {
   // null/undefined/строки без даты → 0 (нет времени); старые записи
-  // без полей дат не должны ломать аналитику (этап 6, сценарий
+  // без полей дат не должны ломать аналитику (сценарий
   // «старые записи без новых полей»).
   if (value == null) return 0;
   if (typeof value.toMillis === "function") return value.toMillis();
@@ -147,8 +147,8 @@ function isAnswerCorrect(key, answer) {
 // =====================================================================
 
 // Порог «освоено» для завершённой темы по тесту. Совпадает с порогом
-// зачёта профиля (core/profile.js: passPercent = 60) — формулу оценки
-// (scoreAttempt) этап 6 не меняет.
+// зачёта профиля (core/profile.js: passPercent = 60) — аналитика формулу
+// оценки (scoreAttempt) не меняет.
 export const TOPIC_PASS_PERCENT = 60;
 
 // Тип проверки попытки: по заданию (assignment) или свободное прохождение.

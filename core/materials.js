@@ -102,7 +102,7 @@ export async function loadMaterialMeta(testId) {
 
 export async function loadMaterialProgress(uid, testId) {
   // exists отличает «не открывал» (документа нет) от «открыл, но не
-  // листал» (читалка пишет lastPage=0 при старте) — этап 5.
+  // листал» (читалка пишет lastPage=0 при старте).
   if (!uid || !testId) return { lastPage: 0, completed: false, exists: false };
   try {
     const snap = await getDoc(doc(db, "materialProgress", materialDocId(uid, testId)));

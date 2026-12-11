@@ -447,7 +447,7 @@ a.list-row-title:hover { color: var(--accent); }
 /* Прогресс внутри стат-плитки страницы дисциплины */
 .stat .progress { margin-top: var(--space-2); }
 
-/* ---------- Аналитика: графики (этап 6) ---------- */
+/* ---------- Аналитика: графики ---------- */
 .chart { margin: var(--space-2) 0; }
 .chart-box { width: 100%; }
 .chart-box svg { width: 100%; height: auto; display: block; }

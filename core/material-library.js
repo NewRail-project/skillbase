@@ -266,7 +266,7 @@ function toBase64(bytes) {
 
 // onProgress(done, total) — необязательный колбэк хода загрузки кусочков:
 // редактор показывает «Загружаем PDF: k/total» вместо беззвучного ожидания
-// (этап 5: обработка ошибок и понятный ход долгой операции).
+// (обработка ошибок и понятный ход долгой операции).
 export async function saveLibraryPdf(id, { name, size, bytes }, onProgress = null) {
   requireOrg();
   if (!isValidPdfName(name)) throw new Error("Некорректное имя файла.");

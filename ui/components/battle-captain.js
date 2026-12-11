@@ -91,7 +91,6 @@ export function buildBattleCaptain({ test, room, player, gameController, onSelfA
     if (index) index.textContent = `Вопрос #${question?.position || ""}`;
     if (text) text.textContent = question?.text || "Загрузка вопроса...";
 
-    // Очищаем варианты
     grid.replaceChildren();
 
     if (options && options.length) {
@@ -131,7 +130,6 @@ export function buildBattleCaptain({ test, room, player, gameController, onSelfA
       const btn = h("button", {
         class: "option-btn decision-option-btn",
         onclick: () => {
-          // Вызываем метод контроллера для обработки решения капитана
           gameController.makeCaptainDecision(player.uid, opt.id);
         }
       }, h("span", { class: "option-letter" }, String.fromCharCode(65 + idx)), h("span", { class: "option-text" }, opt.text));

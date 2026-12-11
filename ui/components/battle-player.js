@@ -81,7 +81,6 @@ export function buildBattlePlayer({ test, room, player, gameController, onVote, 
     if (index) index.textContent = `Вопрос #${state.question?.position || ""}`;
     if (text) text.textContent = state.question?.text || "Загрузка вопроса...";
 
-    // Очищаем варианты
     grid.replaceChildren();
 
     if (state.options && state.options.length) {

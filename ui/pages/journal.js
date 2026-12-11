@@ -354,10 +354,8 @@ export default async function JournalPage() {
   }
 
   function getStudentName(uid) {
-    // Ищем имя в попытках или пробуем из profile
-    // В данной реализации упрощённо возвращаем uid или ищем в attempts
-    // Настоящая реализация будет читать из users/{uid} или профиля
-    return "Студент"; // placeholder
+    // Заглушка: имя не читается, всегда «Студент».
+    return "Студент";
   }
 
   function viewHeaders(view) {

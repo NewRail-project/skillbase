@@ -8,7 +8,6 @@ let hasShownOffline = false;
 let hasShownOnline = false;
 let notificationTimeout = null;
 
-// Элемент уведомления
 function createNotification() {
   const notification = document.createElement('div');
   notification.className = 'network-status-notification';
@@ -44,20 +43,17 @@ function createNotification() {
 
 // Показать уведомление
 function showNotification(message) {
-  // Удаляем предыдущее уведомление, если есть
   const existing = document.querySelector('.network-status-notification');
   if (existing) {
     existing.remove();
   }
   
-  // Создаем и показываем новое
   const notification = createNotification();
   notification.textContent = message;
   notification.style.opacity = '1';
   
   document.body.appendChild(notification);
   
-  // Автоматически скрываем через 3 секунды
   notificationTimeout = setTimeout(() => {
     notification.style.opacity = '0';
     setTimeout(() => {
@@ -75,7 +71,7 @@ function handleOnline() {
   // Показываем уведомление только один раз после восстановления
   if (!hasShownOnline) {
     hasShownOnline = true;
-    hasShownOffline = false; // Сбрасываем флаг offline
+    hasShownOffline = false;
     showNotification('Соединение восстановлено');
   }
 }
@@ -86,17 +82,15 @@ function handleOffline() {
   // Показываем уведомление только один раз при потере соединения
   if (!hasShownOffline) {
     hasShownOffline = true;
-    hasShownOnline = false; // Сбрасываем флаг online
+    hasShownOnline = false;
     showNotification('Нет подключения к интернету');
   }
 }
 
 // Инициализация
 export function initNetworkStatus() {
-  // Проверяем текущее состояние
   isOnline = navigator.onLine;
   
-  // Вешаем обработчики
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
   
@@ -110,7 +104,6 @@ export function initNetworkStatus() {
     });
   }
   
-  // Возвращаем функцию очистки
   return () => {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
@@ -124,7 +117,6 @@ export function initNetworkStatus() {
   };
 }
 
-// Проверка состояния сети (для использования в других компонентах)
 export function isNetworkOnline() {
   return isOnline;
 }
