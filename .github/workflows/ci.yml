@@ -30,4 +30,7 @@ jobs:
     - name: Проверка проекта
       run: node tools/check.cjs
 
+    - name: Проверка отсутствия общих целей Firebase в релизе Skillbase
+      run: node -e 'require("node:assert/strict").deepEqual(require("./firebase.json"), {})'
+
 # npm run test:rules не включён: требует Firebase-токен; запускается локально

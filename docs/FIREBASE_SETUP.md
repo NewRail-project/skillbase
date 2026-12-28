@@ -105,13 +105,11 @@ Firebase Console (см. выше), потому что до появления �
 - `firestore.rules` — доступ к пользователям, тестам, ключам, попыткам и назначениям;
 - `firestore.indexes.json` — составные индексы для запросов.
 
-Проверка и развёртывание (выполнять вручную, из корня проекта):
+Проверка исходных сценариев Skillbase из корня проекта:
 
 ```bash
 firebase login
-firebase use --add          # выбрать проект
 npm run test:rules          # проверка правил через Firebase Rules API
-firebase deploy --only firestore:rules,firestore:indexes
 ```
 
 `npm run test:rules` отправляет локальный `firestore.rules` в
@@ -121,25 +119,15 @@ Firestore Emulator: 54 кейса для регистрации, тестов, �
 назначений, пользователей и публичных профилей. Нужен только `firebase login`;
 данные проекта не меняются.
 
-Перед deploy полезно посмотреть предполагаемые изменения:
-
-```bash
-firebase deploy --only firestore:rules,firestore:indexes --dry-run
-```
-
-`--dry-run` может включать API в проекте. Если это нежелательно, сначала
-разверните правила в тестовом проекте.
+Общие production Rules и индексы включает ответственный за Firebase только из
+канонической конфигурации `firebase.release.json` в приватном репозитории
+NewRail Chat. Проверка CI требует пустой `firebase.json` для клиентского
+релиза Skillbase. Публикация сайта охватывает GitHub Pages и его ветку `master`.
 
 ### Эмулятор
 
-Для полноценной проверки правил нужен Firestore Emulator и Java:
-
-```bash
-firebase emulators:start --only firestore
-```
-
-В текущем окружении Java нет, поэтому используется `npm run test:rules`
-(см. выше).
+Для проверки общего набора используется Auth и Firestore Emulator через
+`npm run emulators:test` в репозитории NewRail Chat.
 
 ## 4. Схема данных
 
