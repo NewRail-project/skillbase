@@ -2,7 +2,7 @@
 // организации и группы; отдельной коллекции администраторов нет.
 
 import {
-  db, collection, doc, getDocs, query, where, updateDoc, serverTimestamp
+  db, collection, doc, getDocs, query, where, updateDoc, serverTimestamp, deleteField
 } from "../shared/firebase.js";
 import { ALL_ROLES } from "./admin-roles.js";
 
@@ -17,13 +17,14 @@ export async function listOrgUsers(orgId) {
   return snapshot.docs.map(item => ({ ...item.data(), uid: item.id }));
 }
 
-// Меняет только роль и updatedAt. Роль проверяется правилами: администратор
-// может менять её только пользователям своей организации и не себе.
+// При снятии роли удаляется подтверждение её переноса в Chat.
+// Администратор может менять роли только другим пользователям своей организации.
 export async function setUserRole(uid, role) {
   if (!uid) throw new Error("Не указан пользователь.");
   if (!ALL_ROLES.includes(role)) throw new Error("Неизвестная роль.");
   await updateDoc(doc(db, "users", uid), {
     role,
+    ...(role !== "admin" ? { nrChatAdminGrantId: deleteField() } : {}),
     updatedAt: serverTimestamp()
   });
 }

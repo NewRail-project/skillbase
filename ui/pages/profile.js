@@ -3,6 +3,7 @@ import { State, logout, refreshProfile, createOwnProfile, saveOwnProfile } from 
 import { displayName, initialsAvatar, validateFullName, saveProfile, computeProfileStats, processAvatarFile } from "../../core/profile.js";
 import { avatarPreset, avatarSvg, DEFAULT_AVATAR_VALUE, isImageAvatar } from "../../shared/avatars.js";
 import { avatarPicker } from "../components/avatar.js";
+import { authAvatarUrl } from "../../core/registration.js";
 import { needsFullName } from "../../core/registration.js";
 import { listMyAttempts } from "../../core/attempts.js";
 import { getSubjects, getTopics } from "../../core/subjects.js";
@@ -217,8 +218,11 @@ function avatarNode(profile, avatarUrl) {
     else node.textContent = preset.emoji;
     node.style.background = preset.bg;
     node.classList.add("avatar-preset");
-  } else if (isImageAvatar(avatarUrl)) {
-    const img = h("img", { alt: "", src: avatarUrl });
+  } else if (isImageAvatar(avatarUrl) || authAvatarUrl(avatarUrl)) {
+    const img = h("img", { alt: "", src: avatarUrl, referrerpolicy: "no-referrer" });
+    img.addEventListener("error", () => {
+      node.replaceWith(avatarNode(profile, ""));
+    }, { once: true });
     node.appendChild(img);
   } else {
     const { initials } = initialsAvatar(profile.fullName || profile.email, profile.uid);
@@ -649,7 +653,8 @@ export default function ProfilePage() {
     case "ready":
     default:
       return State.profile
-        ? renderReady(State.profile, State.profile.avatar)
+        ? renderReady(State.profile, State.profile.avatar === undefined
+          ? State.profile.authPhotoUrl : State.profile.avatar)
         : errorState();
   }
 }

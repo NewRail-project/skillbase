@@ -13,8 +13,23 @@ import {
   DEFAULT_UI,
   VALID_UI,
   SETUP_STYLES,
-  profileSetupIncomplete
+  profileSetupIncomplete,
+  sharedAccountProfile
 } from "../core/registration.js";
+
+test("первый профиль использует общий аккаунт и стандартную роль", () => {
+  const email = "synthetic@example.invalid";
+  const photoURL = "https://lh3.googleusercontent.com/test-photo=s96-c";
+  const user = { email, displayName: "  Имя NewRail ", photoURL, role: "admin" };
+  const profile = sharedAccountProfile(user);
+  assert.equal(profile.email, email);
+  assert.equal(profile.fullName, "Имя NewRail");
+  assert.equal(profile.role, "student");
+  assert.equal(profile.authPhotoUrl, photoURL);
+  assert.equal(sharedAccountProfile({ ...user, displayName: "", photoURL: "https://external.example/photo" }).fullName, "Пользователь NewRail");
+  assert.equal(sharedAccountProfile({ ...user, photoURL: "https://lh3.googleusercontent.com.external.example/photo" }).authPhotoUrl, undefined);
+  assert.equal(profileSetupIncomplete("unadmitted", null), true);
+});
 import {
   DEFAULT_ORG_ID,
   DEFAULT_GROUP_ID

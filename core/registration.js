@@ -119,6 +119,22 @@ export function buildPublicProfile({ fullName, orgId = DEFAULT_ORG_ID } = {}) {
   return { displayName: name.value, orgId: orgId || DEFAULT_ORG_ID };
 }
 
+export function authAvatarUrl(value) {
+  return typeof value === "string" && value.length <= 512
+    && /^https:\/\/lh[0-9]\.googleusercontent\.com\/[A-Za-z0-9_/=.-]+$/.test(value)
+    ? value : "";
+}
+
+export function sharedAccountProfile(user, initial) {
+  const name = validateFullName(user.displayName);
+  const data = initial || buildRegistrationProfile({
+    email: user.email,
+    fullName: name.ok ? name.value : "Пользователь NewRail"
+  });
+  const photo = authAvatarUrl(user.photoURL);
+  return { ...data, ...(photo ? { authPhotoUrl: photo } : {}) };
+}
+
 // Приводит документ users/{uid} к виду, с которым работает интерфейс.
 export function normalizeProfileData(data, user) {
   const src = data || {};
@@ -154,6 +170,6 @@ export const SETUP_STYLES = [
 // иначе получим цикл редиректов вместо страницы.
 export function profileSetupIncomplete(profileStatus, profile, isAnonymous = false) {
   if (isAnonymous) return false;
-  if (profileStatus === "missing") return true;
+  if (profileStatus === "missing" || profileStatus === "unadmitted") return true;
   return profileStatus === "ready" && needsFullName(profile);
 }

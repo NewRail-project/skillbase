@@ -23,6 +23,7 @@ export const setDoc = unavailable("setDoc");
 export const updateDoc = unavailable("updateDoc");
 export const addDoc = unavailable("addDoc");
 export const deleteDoc = unavailable("deleteDoc");
+export const deleteField = () => ({ __deleteField: true });
 export const onSnapshot = unavailable("onSnapshot");
 export const runTransaction = unavailable("runTransaction");
 export const writeBatch = unavailable("writeBatch");

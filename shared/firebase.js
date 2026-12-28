@@ -3,12 +3,12 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, signOut, signInAnonymously,
   GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
-  linkWithCredential, fetchSignInMethodsForEmail, sendPasswordResetEmail
+  linkWithCredential, fetchSignInMethodsForEmail, sendPasswordResetEmail, updateProfile
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import {
   getFirestore, initializeFirestore, doc, getDoc, setDoc, updateDoc, addDoc, collection,
   query, where, orderBy, getDocs, serverTimestamp,
-  deleteDoc, onSnapshot, runTransaction, writeBatch, limit, startAfter, Timestamp, increment, arrayUnion, arrayRemove, documentId,
+  deleteDoc, deleteField, onSnapshot, runTransaction, writeBatch, limit, startAfter, Timestamp, increment, arrayUnion, arrayRemove, documentId,
   getCountFromServer,
   persistentLocalCache, persistentMultipleTabManager, clearIndexedDbPersistence
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
@@ -59,8 +59,8 @@ export {
   initializeApp, getAuth, getFirestore, initializeFirestore,
   onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, signInAnonymously,
   GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
-  linkWithCredential, fetchSignInMethodsForEmail, sendPasswordResetEmail,
+  linkWithCredential, fetchSignInMethodsForEmail, sendPasswordResetEmail, updateProfile,
   doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, orderBy, getDocs, serverTimestamp,
-  deleteDoc, onSnapshot, runTransaction, writeBatch, limit, startAfter, Timestamp, increment, arrayUnion, arrayRemove, documentId,
+  deleteDoc, deleteField, onSnapshot, runTransaction, writeBatch, limit, startAfter, Timestamp, increment, arrayUnion, arrayRemove, documentId,
   getCountFromServer
 };

@@ -2,7 +2,7 @@ import {
   auth, db, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   signOut, onAuthStateChanged, signInAnonymously, doc, getDoc, setDoc, updateDoc, serverTimestamp,
   GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
-  linkWithCredential, sendPasswordResetEmail, clearLocalFirestoreCache
+  linkWithCredential, sendPasswordResetEmail, clearLocalFirestoreCache, runTransaction, updateProfile
 } from "../shared/firebase.js";
 import { applyThemeMode, getThemeMode, getLocalSkin } from "../shared/theme.js";
 import { applyUi } from "./mode.js";
@@ -12,6 +12,7 @@ import {
   normalizeProfileData,
   buildRegistrationProfile,
   buildPublicProfile,
+  sharedAccountProfile,
   safeUi,
   validateFullName
 } from "./registration.js";
@@ -28,6 +29,7 @@ export { DEFAULT_UI } from "./registration.js";
 //   "loading"    — пользователь есть, документ профиля читается
 //   "ready"      — документ профиля загружен
 //   "missing"    — пользователь авторизован, но документа в users/{uid} нет
+//   "unadmitted" — общий аккаунт вошёл, допуск Skillbase ещё не выдан
 //   "error"      — не удалось прочитать профиль (сеть / правила доступа)
 //   "signed-out" — пользователь не авторизован
 export const State = {
@@ -83,7 +85,7 @@ export function applyTheme(uiName) {
 
 let loadToken = 0;
 
-async function loadProfile(user) {
+async function loadProfile(user, initialProfile) {
   const token = ++loadToken;
   State.profileStatus = "loading";
   State.profileError = null;
@@ -105,34 +107,32 @@ async function loadProfile(user) {
     ]);
     if (token !== loadToken) return;
 
-    if (docSnap.exists()) {
-      State.profile = normalizeProfile(docSnap.data(), user);
+    const privateData = docSnap.exists() ? docSnap.data()
+      : user.isAnonymous ? null : await initializeAdmittedProfile(user, initialProfile);
+    if (token !== loadToken) return;
+
+    if (privateData) {
+      State.profile = normalizeProfile(privateData, user);
       State.profileStatus = "ready";
       // Аватар и публичное имя хранятся отдельно (publicProfiles):
       // правило users не разрешает поле avatar. Ошибка чтения уже
       // обработана выше — без аватара профиль остаётся рабочим.
-      let publicName = null;
       if (pubSnap && pubSnap.exists()) {
         const pubData = pubSnap.data();
-        if (pubData.avatar) State.profile.avatar = pubData.avatar;
+        if (Object.hasOwn(pubData, "avatar")) State.profile.avatar = pubData.avatar;
         if (pubData.displayName) {
           State.profile.publicDisplayName = pubData.displayName;
-          publicName = pubData.displayName;
         }
       }
 
-      // Старые аккаунты могли не иметь publicProfiles или отставать от
-      // users.fullName. Догружаем имя, чтобы оно было в журнале и проверке.
+      // Для существующей публичной карточки сохраняем выбранные имя и аватар.
       const fullName = String(State.profile.fullName || "").trim();
-      if (fullName && publicName !== fullName) {
-        void writePublicProfile(user.uid, { fullName, orgId: State.profile.orgId });
+      if (fullName && !pubSnap?.exists()) {
+        void writePublicProfile(user.uid, { fullName, orgId: State.profile.orgId }, true);
       }
     } else {
-      // Документа нет. Самовольно создавать его нельзя: правила Firestore
-      // требуют fullName, а роль и организацию назначает администратор.
-      // Страница профиля предложит пользователю заполнить ФИО.
       State.profile = fallbackProfile(user);
-      State.profileStatus = "missing";
+      State.profileStatus = user.isAnonymous ? "missing" : "unadmitted";
     }
   } catch (e) {
     if (token !== loadToken) return;
@@ -150,6 +150,21 @@ async function loadProfile(user) {
   }
   State.initialProfileLoad = false;
   notify();
+}
+
+async function initializeAdmittedProfile(user, initial) {
+  const profileRef = doc(db, "users", user.uid);
+  const admissionRef = doc(db, "skillbaseAdmissions", user.uid);
+  return runTransaction(db, async tx => {
+    const profile = await tx.get(profileRef);
+    if (profile.exists()) return profile.data();
+    const admission = await tx.get(admissionRef);
+    if (admission.data()?.active !== true) return null;
+    if (auth.currentUser?.uid !== user.uid) return null;
+    const data = sharedAccountProfile(user, initial);
+    tx.set(profileRef, { ...data, createdAt: serverTimestamp() });
+    return data;
+  });
 }
 
 let authStarted = false;
@@ -332,12 +347,20 @@ export async function linkGoogleAfterPasswordLogin(email, password, pendingCrede
 
 // Публичный профиль нужен, чтобы ФИО видели журнал, проверка и списки.
 // Ошибка записи не должна отменять регистрацию: профиль users уже создан.
-async function writePublicProfile(uid, { fullName, orgId }) {
+async function writePublicProfile(uid, { fullName, orgId }, missingOnly = false) {
   try {
-    await setDoc(doc(db, "publicProfiles", uid), {
+    const ref = doc(db, "publicProfiles", uid);
+    const data = {
       ...buildPublicProfile({ fullName, orgId }),
       updatedAt: serverTimestamp()
-    }, { merge: true });
+    };
+    if (missingOnly) {
+      await runTransaction(db, async tx => {
+        if (!(await tx.get(ref)).exists()) tx.set(ref, data);
+      });
+    } else {
+      await setDoc(ref, data, { merge: true });
+    }
     return true;
   } catch (e) {
     if (e.code !== "permission-denied") {
@@ -355,40 +378,11 @@ export async function register({ email, password, fullName, position, department
   });
 
   State.registering = true;
-  let cred = null;
   try {
-    cred = await createUserWithEmailAndPassword(auth, profileData.email, password);
-    await setDoc(doc(db, "users", cred.user.uid), {
-      ...profileData,
-      createdAt: serverTimestamp()
-    });
-    await writePublicProfile(cred.user.uid, {
-      fullName: profileData.fullName,
-      orgId: profileData.orgId
-    });
-
-    State.user = cred.user;
-    State.profile = normalizeProfile(profileData, cred.user);
-    State.profile.publicDisplayName = profileData.fullName;
-    State.profileStatus = "ready";
-    State.profileError = null;
-    applyTheme(State.profile.ui);
-    notify();
+    const cred = await createUserWithEmailAndPassword(auth, profileData.email, password);
+    await updateProfile(cred.user, { displayName: profileData.fullName }).catch(() => {});
+    await loadProfile(cred.user, profileData);
     return cred.user;
-  } catch (e) {
-    // Если аккаунт уже создан, но профиль записать не удалось, не оставляем
-    // пользователя в подвешенном состоянии без объяснения.
-    if (cred && cred.user) {
-      console.error("Аккаунт создан, профиль не сохранён:", e);
-      State.user = cred.user;
-      State.profile = fallbackProfile(cred.user);
-      State.profileStatus = "error";
-      State.profileError = e && e.code === "permission-denied"
-        ? "Аккаунт создан, но профиль не сохранился: нет доступа."
-        : "Аккаунт создан, но профиль не сохранился.";
-      notify();
-    }
-    throw e;
   } finally {
     State.registering = false;
   }
@@ -557,16 +551,10 @@ export async function createOwnProfile({ fullName, ui, position, department } = 
     department,
     ui
   });
-  const uid = State.user.uid;
-  await setDoc(doc(db, "users", uid), {
-    ...profileData,
-    createdAt: serverTimestamp()
-  });
-  await writePublicProfile(uid, {
-    fullName: profileData.fullName,
-    orgId: profileData.orgId
-  });
-  await loadProfile(State.user);
+  const user = State.user;
+  if (State.profileStatus === "ready")
+    return saveOwnProfile({ fullName, ui, position, department });
+  await loadProfile(user, profileData);
   return State.profile;
 }
 

@@ -15,7 +15,7 @@
 // Маршрут защищён в app.js: незавершённый профиль не пропускается на другие
 // auth-страницы. Здесь дополнительно: гость → #join, готовый профиль → #/.
 import { h } from "../../shared/dom.js";
-import { State, createOwnProfile, applyTheme, DEFAULT_UI } from "../../core/auth.js";
+import { State, createOwnProfile, refreshProfile, applyTheme, DEFAULT_UI } from "../../core/auth.js";
 import {
   SETUP_STYLES, profileSetupIncomplete, validateFullName
 } from "../../core/registration.js";
@@ -53,6 +53,31 @@ export default function SetupProfilePage() {
   // Гостю настройка не нужна: он работает только в Live-комнате.
   if (guest) {
     window.location.hash = "#join";
+    return page;
+  }
+
+  if (State.profileStatus === "unadmitted") {
+    const status = h("p", { role: "status" });
+    const retry = h("button", {
+      type: "button",
+      class: "btn primary",
+      onclick: async () => {
+        retry.disabled = true;
+        status.textContent = "Проверяем доступ…";
+        try {
+          await refreshProfile();
+          if (State.profileStatus === "ready") {
+            window.location.hash = consumeReturnTo("#/");
+          } else {
+            status.textContent = State.profileError || "Допуск пока не выдан.";
+          }
+        } finally {
+          retry.disabled = false;
+        }
+      }
+    }, "Проверить доступ");
+    page.append(h("h1", {}, "Вход выполнен"),
+      h("p", {}, "Чтобы открыть учебные материалы, попросите администратора Skillbase предоставить доступ этому аккаунту."), retry, status);
     return page;
   }
 
